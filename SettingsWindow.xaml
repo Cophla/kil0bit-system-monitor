@@ -372,8 +372,28 @@
                                                         <ColumnDefinition Width="130" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="RAM Usage" VerticalAlignment="Center" Opacity="0.8"/>
+                                                    <TextBlock Text="RAM Usage" VerticalAlignment="Center" Opacity="0.8"
+                                                               ToolTip="LOW RAM appears when 10% or less of physical RAM is available."/>
                                                     <ui:ToggleSwitch Grid.Column="1" IsOn="{Binding Config.ShowRam, Mode=TwoWay}" OnContent="" OffContent="" Margin="10,0,0,0" />
+                                                </Grid>
+                                                <Grid Margin="0,12,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="130" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="Show RAM in GB" VerticalAlignment="Center" Opacity="0.8"/>
+                                                    <ui:ToggleSwitch Grid.Column="1" IsOn="{Binding Config.ShowRamInGb, Mode=TwoWay}"
+                                                                     IsEnabled="{Binding Config.ShowRam}" AutomationProperties.Name="Show RAM in GB"
+                                                                     OnContent="" OffContent="" Margin="10,0,0,0" />
+                                                </Grid>
+                                                <Grid Margin="0,12,0,0" ToolTip="CPU TMP shows the hottest core when available, or the CPU package temperature. Sensor access may require PawnIO and administrator privileges.">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="130" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="Hottest CPU Core" VerticalAlignment="Center" Opacity="0.8"/>
+                                                    <ui:ToggleSwitch Grid.Column="1" IsOn="{Binding Config.ShowCpuCoreTemperature, Mode=TwoWay}"
+                                                                     AutomationProperties.Name="Hottest CPU Core" OnContent="" OffContent="" Margin="10,0,0,0" />
                                                 </Grid>
                                             </StackPanel>
 
@@ -389,6 +409,15 @@
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Text="GPU Usage" VerticalAlignment="Center" Opacity="0.8"/>
                                                     <ui:ToggleSwitch Grid.Column="1" IsOn="{Binding Config.ShowGpu, Mode=TwoWay}" OnContent="" OffContent="" Margin="10,0,0,0" />
+                                                </Grid>
+                                                <Grid Margin="0,0,0,12" ToolTip="Shows dedicated and shared GPU memory in use. LOW VRAM appears when known dedicated video memory is at least 90% used.">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="130" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="VRAM" VerticalAlignment="Center" Opacity="0.8"/>
+                                                    <ui:ToggleSwitch Grid.Column="1" IsOn="{Binding Config.ShowGpuMemory, Mode=TwoWay}"
+                                                                     AutomationProperties.Name="VRAM" OnContent="" OffContent="" Margin="10,0,0,0" />
                                                 </Grid>
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
@@ -769,6 +798,7 @@
                         <StackPanel Margin="0,0,0,12">
                             <TextBlock Text="Kil0bit System Monitor" FontWeight="Bold" FontSize="18"/>
                             <TextBlock Text="{Binding AppVersion}" Opacity="0.7" FontSize="13"/>
+                            <TextBlock Text="{Binding RuntimeVersion}" Opacity="0.7" FontSize="13" Margin="0,4,0,0"/>
                             <TextBlock Text="A lightweight, high-performance system monitoring overlay designed for power users. Built with WPF and GDI+ rendering." 
                                        TextWrapping="Wrap" MaxWidth="600" FontSize="14" Margin="0,4,0,0"/>
                         </StackPanel>

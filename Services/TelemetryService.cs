@@ -6,12 +6,24 @@ using System.Net.NetworkInformation;
 using System.Timers;
 using System.Management;
 using Kil0bitSystemMonitor.Models;
+using LibreHardwareMonitor.Hardware;
 
 namespace Kil0bitSystemMonitor.Services
 {
     public class TelemetryService : IDisposable
     {
+        private const double BytesPerWindowsGb = 1_073_741_824;
+        private const double LowVramUsageFraction = 0.90;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ulong> _gpuVramCapacities =
+            new(StringComparer.OrdinalIgnoreCase);
         private readonly PerformanceCounter _cpuCounter;
+        private readonly object _cpuSensorLock = new();
+        private Computer? _cpuSensors;
+        private bool _cpuSensorsUnavailable;
+        private bool _cpuSensorsDisposed;
+        // Libre Hardware Monitor uses these names for individual Intel and AMD cores.
+        private static readonly System.Text.RegularExpressions.Regex CpuCoreSensorName =
+            new(@"\A(?:CPU )?(?:(?:P|E)-)?Core(?: #[0-9]+)?\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         private class DiskCounterSet : IDisposable {
             public PerformanceCounter Usage { get; set; } = null!;
             public PerformanceCounter Read { get; set; } = null!;
@@ -428,13 +440,16 @@ namespace Kil0bitSystemMonitor.Services
 
             // CPU
             metrics.CpuUsage = _cpuCounter.NextValue();
+            (metrics.CpuCoreTemperature, metrics.CpuPackageTemperature) = ReadCpuTemperatures();
 
             // RAM
             var memStatus = new MEMORYSTATUSEX();
-            if (GlobalMemoryStatusEx(memStatus))
+            if (GlobalMemoryStatusEx(memStatus) && memStatus.ullTotalPhys > 0)
             {
-                ulong used = memStatus.ullTotalPhys - memStatus.ullAvailPhys;
+                ulong used = memStatus.ullTotalPhys - Math.Min(memStatus.ullAvailPhys, memStatus.ullTotalPhys);
                 metrics.RamPercent = (float)used / memStatus.ullTotalPhys * 100f;
+                metrics.RamUsedGb = used / BytesPerWindowsGb;
+                metrics.RamTotalGb = memStatus.ullTotalPhys / BytesPerWindowsGb;
             }
 
             // GPU
@@ -466,6 +481,8 @@ namespace Kil0bitSystemMonitor.Services
                 }
             }
             metrics.GpuUsage = gpuUsage;
+            if (_config.Config.ShowGpuMemory)
+                (metrics.GpuMemoryUsedGb, metrics.GpuVramLow) = ReadGpuMemoryUsage();
 
             // Network
             var now = DateTime.Now;
@@ -634,6 +651,158 @@ namespace Kil0bitSystemMonitor.Services
 
         private float _lastGpuTemp = -1;
         private DateTime _lastGpuTempTime = DateTime.MinValue;
+
+        private (double? UsedGb, bool VramLow) ReadGpuMemoryUsage()
+        {
+            string? adapter = _selectedGpuLuid;
+            if (adapter == null && _config.Config.GpuAdapter is not ("Default" or "All")) return default;
+
+            try
+            {
+                var counters = new PerformanceCounterCategory("GPU Adapter Memory").ReadCategory();
+                var dedicated = counters["Dedicated Usage"];
+                var shared = counters["Shared Usage"];
+                if (dedicated == null || shared == null) return default;
+
+                double? bytes = null;
+                bool vramLow = false;
+                foreach (InstanceData instance in dedicated.Values)
+                {
+                    if (adapter != null && !instance.InstanceName.StartsWith($"luid_{adapter}_", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var sharedInstance = shared[instance.InstanceName];
+                    if (sharedInstance == null || instance.RawValue < 0 || sharedInstance.RawValue < 0) continue;
+
+                    bytes = (bytes ?? 0) + (double)instance.RawValue + sharedInstance.RawValue;
+                    if (!vramLow && instance.RawValue > 0)
+                    {
+                        ulong capacity = _gpuVramCapacities.GetOrAdd(instance.InstanceName, ReadDedicatedVramCapacity);
+                        vramLow = capacity > 0 && instance.RawValue >= capacity * LowVramUsageFraction;
+                    }
+                }
+
+                return (bytes / BytesPerWindowsGb, vramLow);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+            {
+                return default;
+            }
+        }
+
+        private static ulong ReadDedicatedVramCapacity(string instanceName)
+        {
+            // GPU memory counter instances encode the high LUID part first.
+            string[] parts = instanceName.Split('_');
+            if (parts.Length != 5 || !parts[0].Equals("luid", StringComparison.OrdinalIgnoreCase) ||
+                !parts[1].StartsWith("0x", StringComparison.OrdinalIgnoreCase) ||
+                !parts[2].StartsWith("0x", StringComparison.OrdinalIgnoreCase) ||
+                parts[3] != "phys" || parts[4] != "0") return 0;
+
+            const System.Globalization.NumberStyles hex = System.Globalization.NumberStyles.HexNumber;
+            if (!int.TryParse(parts[1].AsSpan(2), hex, null, out int high) ||
+                !uint.TryParse(parts[2].AsSpan(2), hex, null, out uint low)) return 0;
+
+            var adapter = new D3DKMT_OPENADAPTERFROMLUID { AdapterLuid = new LUID { HighPart = high, LowPart = low } };
+            if (D3DKMTOpenAdapterFromLuid(ref adapter) != 0) return 0;
+
+            IntPtr buffer = IntPtr.Zero;
+            try
+            {
+                int size = Marshal.SizeOf<D3DKMT_SEGMENTSIZEINFO>();
+                buffer = Marshal.AllocHGlobal(size);
+                var query = new D3DKMT_QUERYADAPTERINFO
+                {
+                    hAdapter = adapter.hAdapter,
+                    Type = KMTQUERYADAPTERINFOTYPE.KMTQAITYPE_GETSEGMENTSIZE,
+                    pPrivateDriverData = buffer,
+                    PrivateDriverDataSize = (uint)size
+                };
+
+                return D3DKMTQueryAdapterInfo(ref query) == 0
+                    ? Marshal.PtrToStructure<D3DKMT_SEGMENTSIZEINFO>(buffer).DedicatedVideoMemorySize
+                    : 0;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+                var close = new D3DKMT_CLOSEADAPTER { hAdapter = adapter.hAdapter };
+                D3DKMTCloseAdapter(ref close);
+            }
+        }
+
+        private (float? Core, float? Package) ReadCpuTemperatures()
+        {
+            lock (_cpuSensorLock)
+            {
+                if (_cpuSensorsDisposed) return default;
+                if (!_config.Config.ShowCpuCoreTemperature)
+                {
+                    CloseCpuSensors();
+                    _cpuSensorsUnavailable = false;
+                    return default;
+                }
+
+                if (_cpuSensorsUnavailable) return default;
+
+                try
+                {
+                    if (_cpuSensors == null)
+                    {
+                        _cpuSensors = new Computer { IsCpuEnabled = true };
+                        _cpuSensors.Open();
+                    }
+
+                    float? hottest = null;
+                    float? package = null;
+                    foreach (var cpu in _cpuSensors.Hardware)
+                    {
+                        if (cpu.HardwareType != HardwareType.Cpu) continue;
+
+                        cpu.Update();
+                        foreach (var sensor in cpu.Sensors)
+                        {
+                            if (sensor.SensorType != SensorType.Temperature ||
+                                sensor.Value is not float temperature || !float.IsFinite(temperature) ||
+                                temperature <= 0)
+                            {
+                                continue;
+                            }
+
+                            if (CpuCoreSensorName.IsMatch(sensor.Name))
+                                hottest = Math.Max(hottest ?? temperature, temperature);
+                            else if (sensor.Name is "CPU Package" or "Core (Tdie)" or "Core (Tctl/Tdie)")
+                                package = Math.Max(package ?? temperature, temperature);
+                        }
+                    }
+
+                    return (hottest, package);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"CPU core temperatures unavailable: {ex.Message}");
+                    _cpuSensorsUnavailable = true;
+                    CloseCpuSensors();
+                    return default;
+                }
+            }
+        }
+
+        private void CloseCpuSensors()
+        {
+            try
+            {
+                _cpuSensors?.Close();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Could not close CPU temperature sensors: {ex.Message}");
+            }
+            finally
+            {
+                _cpuSensors = null;
+            }
+        }
 
         private float GetGpuTemperature()
         {
@@ -906,7 +1075,16 @@ namespace Kil0bitSystemMonitor.Services
 
         private enum KMTQUERYADAPTERINFOTYPE
         {
+            KMTQAITYPE_GETSEGMENTSIZE = 3,
             KMTQAITYPE_ADAPTERPERFDATA = 35
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct D3DKMT_SEGMENTSIZEINFO
+        {
+            public ulong DedicatedVideoMemorySize;
+            public ulong DedicatedSystemMemorySize;
+            public ulong SharedSystemMemorySize;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -947,6 +1125,12 @@ namespace Kil0bitSystemMonitor.Services
 
         public void Dispose()
         {
+            lock (_cpuSensorLock)
+            {
+                _cpuSensorsDisposed = true;
+                CloseCpuSensors();
+            }
+
             try
             {
                 // Unsubscribe first — prevents InitializeGpu/Disk being called on a disposed service

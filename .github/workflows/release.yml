@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'New Version (e.g. 3.0.0)'
+        description: 'New version (e.g. 4.0.0)'
         required: true
-        default: '3.0.0'
+        default: '4.0.0'
 
 jobs:
   release:
@@ -22,33 +22,30 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: 8.0.x
-
-    - name: Set Version in Project
-      shell: pwsh
-      run: |
-        $version = "${{ github.event.inputs.version }}"
-        $csproj = "Kil0bitSystemMonitor.csproj"
-        (Get-Content $csproj) -replace '<Version>.*</Version>', "<Version>$version</Version>" | Set-Content $csproj
-        Write-Host "Set version to $version in $csproj"
-
-    - name: Restore dependencies
-      run: dotnet restore Kil0bitSystemMonitor.csproj
+        dotnet-version: 11.0.x
 
     - name: Publish (Framework-Dependent)
+      env:
+        APP_VERSION: ${{ inputs.version }}
       run: |
+        if ($env:APP_VERSION -notmatch '^\d+\.\d+\.\d+$') {
+          throw 'Enter a version in major.minor.patch format.'
+        }
         dotnet publish Kil0bitSystemMonitor.csproj `
           -c Release `
           --self-contained false `
           -p:PublishSingleFile=false `
           -p:DebugType=none `
           -p:DebugSymbols=false `
+          "-p:Version=$env:APP_VERSION" `
           -o release-output
 
     - name: Build Inno Setup Installer
       shell: pwsh
+      env:
+        APP_VERSION: ${{ inputs.version }}
       run: |
-        & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss /DAppVersion=${{ github.event.inputs.version }}
+        & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss "/DAppVersion=$env:APP_VERSION"
 
     - name: Create GitHub Release
       uses: softprops/action-gh-release@v2
@@ -58,15 +55,10 @@ jobs:
         draft: true
         prerelease: false
         body: |
-          # Kil0bit System Monitor v${{ github.event.inputs.version }} Gold Release
+          This release targets .NET 11. Install the .NET 11 Desktop Runtime before launching the app.
 
-          ### 🚀 What's New
-          - **Multi-Disk Monitoring**: Track activity across all drives with a dynamic 3x3 layout.
-          - **Lightweight Evolution**: Dropped WinUI 3 for a lean WPF + Win32 engine.
-          - **High-Res Branding**: 32-bit ARGB multi-resolution icon support.
-          - **Admin-Less Stability**: Access telemetry without UAC prompts.
-          
-          (See README.md for full installation guide.)
+          Download the versioned setup executable below and follow the installation steps in the README.
+        fail_on_unmatched_files: true
         files: |
           Output/Kil0bitSystemMonitor-v${{ github.event.inputs.version }}-Setup.exe
       env:

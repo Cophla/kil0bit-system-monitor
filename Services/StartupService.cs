@@ -20,7 +20,12 @@ namespace Kil0bitSystemMonitor.Services
                         string appPath = ProcessPath ?? Environment.ProcessPath ?? "";
                         if (!string.IsNullOrEmpty(appPath))
                         {
-                            key.SetValue(AppName, $"\"{appPath}\" --startup");
+                            var scheduledPath = Registry.GetValue(
+                                @"HKEY_CURRENT_USER\Software\Kil0bit\SystemMonitor", "ScheduledExecutable", null) as string;
+                            string command = string.Equals(appPath, scheduledPath, StringComparison.OrdinalIgnoreCase)
+                                ? $"\"{Path.Combine(Environment.SystemDirectory, "schtasks.exe")}\" /Run /TN \"Kil0bit System Monitor Startup\""
+                                : $"\"{appPath}\" --startup";
+                            key.SetValue(AppName, command);
                         }
                     }
                     else

@@ -1,4 +1,4 @@
-# kil0bit System Monitor v3
+# kil0bit System Monitor v4
 
 <div align="center">
 
@@ -7,11 +7,11 @@
 **The high-precision, low-latency system monitor for Windows 11.**  
 Built with C#, WPF, and raw Win32 power  
 
-[Download v3.0.0](https://github.com/kil0bit-kb/kil0bit-system-monitor/releases/latest) | [User Guide](GUIDE.md) | [Report Bug](https://github.com/kil0bit-kb/kil0bit-system-monitor/issues)
+[Releases](https://github.com/kil0bit-kb/kil0bit-system-monitor/releases) | [User Guide](GUIDE.md) | [Report Bug](https://github.com/kil0bit-kb/kil0bit-system-monitor/issues)
 
 [![GitHub release](https://img.shields.io/github/v/release/kil0bit-kb/kil0bit-system-monitor?style=flat-square)](https://github.com/kil0bit-kb/kil0bit-system-monitor/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
-[![.NET 8](https://img.shields.io/badge/.NET-8.0-blueviolet?style=flat-square)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)
+[![.NET 11](https://img.shields.io/badge/.NET-11.0-blueviolet?style=flat-square)](https://dotnet.microsoft.com/en-us/download/dotnet/11.0)
 
 </div>
 
@@ -33,8 +33,8 @@ Kil0bit System Monitor is a modern successor to legacy taskbar monitors. It’s 
 
 ---
 
-## ✨ v3
-- **🪶 Ultra-Lightweight**: Re-engineered for a tiny **~2.71 MB footprint** by optimizing for the native .NET 8 runtime.
+## ✨ v4
+- **🪶 Lightweight installer**: The setup executable is about 2.9 MiB and uses the separately installed .NET 11 Desktop Runtime.
 - **🚀 Multi-Disk Monitoring**: Track activity across all your drives simultaneously with a dynamic 3x3 layout.
 - **📐 Smart Alignment**: Pixel-perfect layout stability across Icon, Text, and Compact modes.
 - **🛡️ Admin-Less Telemetry**: Access hardware telemetry without UAC elevation or system crashes.
@@ -60,24 +60,24 @@ Kil0bit System Monitor is a modern successor to legacy taskbar monitors. It’s 
 
 ---
 
-### 1. Uninstall Previous Versions
-> [!IMPORTANT]
-> Please **uninstall all previous versions** of Kil0bit System Monitor before installing v3.0 to ensure a smooth transition to the new engine.
+### 1. Install the .NET Desktop Runtime
+
+Install the [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/11.0) for your system.
 
 ### 2. Download the Installer
 Head over to the [**Releases**](https://github.com/kil0bit-kb/kil0bit-system-monitor/releases) page and download:
-- **`Kil0bitSystemMonitor-Setup.exe`**: The official high-performance installer.
+- **`Kil0bitSystemMonitor-v4.0.0-Setup.exe`**
 
 ### 3. Run & Enjoy
-Launch the setup and follow the prompts. The app will automatically initialize the v3.0 overlay and open the high-contrast Welcome dashboard for your first configuration.
+Run setup from the Windows administrator account that will use the monitor. Approve the Windows prompt once during installation. Setup installs to Program Files and registers an elevated launch task for that account. Start the monitor through its installed Start menu or desktop shortcut. **Launch on Startup** uses the same elevated launch path when enabled.
 
 ---
 
 ## 🔨 Build from Source
 
 ### Prerequisites
-- **Visual Studio 2022** (17.10+) with the "Windows App Development" workload.
-- **.NET 8.0 SDK**.
+- **.NET 11 SDK**.
+- **Inno Setup 6** to build the installer.
 - **Windows 11** (recommended) or Windows 10 (Build 19041+).
 
 ### Steps
@@ -89,7 +89,22 @@ cd kil0bit-system-monitor
 # Build the project
 dotnet build -c Release
 ```
-The resulting executable will be in `kil0bit-system-monitor/bin/Release/net8.0-windows/win-x64/`.
+The resulting executable will be in `bin/Release/net11.0-windows7.0/`.
+
+### Build the installer
+
+Run this from the repository root in PowerShell.
+
+```powershell
+$version = '4.0.0'
+dotnet publish .\Kil0bitSystemMonitor.csproj -c Release --self-contained false `
+  -p:PublishSingleFile=false -p:DebugType=none -p:DebugSymbols=false `
+  "-p:Version=$version" -o release-output
+if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
+& 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' .\installer.iss "/DAppVersion=$version"
+```
+
+The installer is written to `Output/Kil0bitSystemMonitor-v4.0.0-Setup.exe`.
 
 ---
 
@@ -97,9 +112,9 @@ The resulting executable will be in `kil0bit-system-monitor/bin/Release/net8.0-w
 
 | Layer | Technology |
 |---|---|
-| **Language** | C# 12 |
+| **Language** | C# |
 | **Framework** | WPF + ModernWPF |
-| **Runtime** | .NET 8.0 |
+| **Runtime** | .NET 11 Desktop Runtime |
 | **Graphics** | Win32 GDI+ (BitBlt, AlphaBlend) |
 | **Persistence** | JSON (`ConfigService`) |
 
@@ -112,5 +127,9 @@ The resulting executable will be in `kil0bit-system-monitor/bin/Release/net8.0-w
 | 📺 YouTube | [@kilObit](https://www.youtube.com/@kilObit) |
 | ✍️ Blog | [kil0bit.blogspot.com](https://kil0bit.blogspot.com/) |
 | ❤️ Support the Dev | [Patreon](https://www.patreon.com/cw/KB_kilObit) |
+
+CPU core temperature readings use [Libre Hardware Monitor 0.9.6](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6), licensed under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/).
+
+If **Hottest CPU Core** shows **N/A**, install the official [PawnIO driver](https://pawnio.eu/), then restart the monitor. If sensor access is still unavailable, try running the monitor as administrator. **TMP** in the CPU section shows the hottest available core or falls back to the CPU package temperature.
 
 Built with ❤️ by **KB - kil0bit**.

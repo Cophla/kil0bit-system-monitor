@@ -27,6 +27,7 @@ namespace Kil0bitSystemMonitor
         private bool _isHovered = false;
         private bool _trackingMouse = false;
         private bool _shellFullscreen = false;
+        private bool _menuOverlapsOverlay;
         private bool _appbarRegistered = false;
         private readonly Action<SystemMetrics>? _onMetricsUpdated;
         private readonly System.ComponentModel.PropertyChangedEventHandler? _onConfigPropertyChanged;
@@ -130,7 +131,7 @@ namespace Kil0bitSystemMonitor
                 int y = (int)_config.Config.Y;
                 if (x < -10000 || x > 10000 || y < -10000 || y > 10000) { x = 100; y = 100; }
 
-                _hWnd = CreateWindowEx(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "Kil0bitOverlayWndClass_Main", "Kil0bit System Monitor Overlay", WS_POPUP, x, y, 300, 32, IntPtr.Zero, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
+                _hWnd = CreateWindowEx(WS_EX_LAYERED | WS_EX_TOOLWINDOW | (_config.Config.AlwaysOnTop ? WS_EX_TOPMOST : 0), "Kil0bitOverlayWndClass_Main", "Kil0bit System Monitor Overlay", WS_POPUP, x, y, 300, 32, IntPtr.Zero, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
                 if (_hWnd == IntPtr.Zero) throw new Exception("Failed to create window");
 
                 if (_hIcon != IntPtr.Zero) { SendMessage(_hWnd, WM_SETICON, (IntPtr)ICON_BIG, _hIcon); SendMessage(_hWnd, WM_SETICON, (IntPtr)ICON_SMALL, _hIcon); }
@@ -152,7 +153,7 @@ namespace Kil0bitSystemMonitor
                 {
                     AlignToTaskbarCenter();
                 }
-                ShowWindow(_hWnd, 5);
+                ShowWindow(_hWnd, 8);
                 UpdateCachedColors();
                 UpdateLayer();
 
@@ -187,15 +188,14 @@ namespace Kil0bitSystemMonitor
                                 // Remove taskbar owner so it floats freely
                                 Win32Helper.SetWindowLongPtr(_hWnd, Win32Helper.GWL_HWNDPARENT, IntPtr.Zero);
                                 UnregisterAppBar();
+                                _shellFullscreen = false;
                                 AlignToTaskbarCenter();
                             }
                         }
                         if (e.PropertyName == nameof(_config.Config.ShowOverlay) || e.PropertyName == nameof(_config.Config.HideOnFullscreen) || e.PropertyName == nameof(_config.Config.StickToTaskbar) || e.PropertyName == nameof(_config.Config.ShowPods) || e.PropertyName == nameof(_config.Config.ShowBackground) || e.PropertyName == nameof(_config.Config.AlwaysOnTop))
                         {
+                            UpdateZOrder();
                             UpdateVisibility();
-                            // One-time Z-order update for smooth transition
-                            IntPtr zOrder = _config.Config.AlwaysOnTop ? Win32Helper.HWND_TOPMOST : Win32Helper.HWND_NOTOPMOST;
-                            SetWindowPos(_hWnd, zOrder, 0, 0, 0, 0, Win32Helper.SWP_NOMOVE | Win32Helper.SWP_NOSIZE | Win32Helper.SWP_NOACTIVATE | 0x0040);
                         }
                         UpdateLayer();
                     });
@@ -210,45 +210,54 @@ namespace Kil0bitSystemMonitor
         {
             _dispatcher.BeginInvoke(() =>
             {
-                bool show = ShouldShowOverlay();
-
-                if (show)
-                {
-                    _hideDebounceTimer?.Stop();
-                    if (_targetAlpha != 255) { _targetAlpha = 255; StartFade(); }
-                }
-                else
-                {
-                    // Debounce hide by 800ms to prevent flickering during shell animations
-                    if (_hideDebounceTimer == null)
-                    {
-                        _hideDebounceTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
-                        _hideDebounceTimer.Tick += (s, e) => { _hideDebounceTimer.Stop(); if (!ShouldShowOverlay()) { _targetAlpha = 0; StartFade(); } };
-                    }
-                    if (!_hideDebounceTimer.IsEnabled && _targetAlpha != 0) _hideDebounceTimer.Start();
-                }
-
-                // Enforce TOPMOST Z-order only if the taskbar is not the foreground active window.
-                // Re-asserting TOPMOST while the taskbar is active and managing its Z-order causes blinking.
-                // However, we must enforce it when other windows (like Task View) are active to keep the overlay visible.
-                if (_overlayVisible && _config.Config.AlwaysOnTop)
-                {
-                    IntPtr fg = GetForegroundWindow();
-                    StringBuilder sb = new StringBuilder(256);
-                    Win32Helper.GetClassName(fg, sb, sb.Capacity);
-                    string fgClass = sb.ToString();
-
-                    if (fgClass != "Shell_TrayWnd" && fgClass != "Shell_SecondaryTrayWnd")
-                    {
-                        // Smart check: Only re-assert TOPMOST if we are NOT already the top-most window.
-                        IntPtr prev = GetWindow(_hWnd, GW_HWNDPREV);
-                        if (prev != IntPtr.Zero)
-                        {
-                            SetWindowPos(_hWnd, Win32Helper.HWND_TOPMOST, 0, 0, 0, 0, Win32Helper.SWP_NOMOVE | Win32Helper.SWP_NOSIZE | Win32Helper.SWP_NOACTIVATE | 0x0040);
-                        }
-                    }
-                }
+                if (_hWnd == IntPtr.Zero) return;
+                UpdateZOrder();
+                UpdateVisibility();
             });
+        }
+
+        private void UpdateZOrder()
+        {
+            _menuOverlapsOverlay = _config.Config.StickToTaskbar && HasOverlappingPopupMenu();
+
+            if (!_overlayVisible || _menuOverlapsOverlay) return;
+
+            bool keepOnTop = _config.Config.AlwaysOnTop;
+            bool isTopmost = (Win32Helper.GetWindowLong(_hWnd, Win32Helper.GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+            if (!keepOnTop && !isTopmost) return;
+
+            var gui = new GUITHREADINFO { cbSize = Marshal.SizeOf<GUITHREADINFO>() };
+            const uint menuMode = 0x0004 | 0x0008 | 0x0010;
+            if (keepOnTop && GetGUIThreadInfo(0, ref gui) && (gui.flags & menuMode) != 0) return;
+
+            IntPtr foreground = GetForegroundWindow();
+            var className = new StringBuilder(256);
+            Win32Helper.GetClassName(foreground, className, className.Capacity);
+            if (keepOnTop && className.ToString() is ("Shell_TrayWnd" or "Shell_SecondaryTrayWnd")) return;
+
+            if (keepOnTop && isTopmost && GetWindow(_hWnd, GW_HWNDPREV) == IntPtr.Zero) return;
+
+            IntPtr order = keepOnTop ? Win32Helper.HWND_TOPMOST : Win32Helper.HWND_NOTOPMOST;
+            SetWindowPos(_hWnd, order, 0, 0, 0, 0,
+                Win32Helper.SWP_NOMOVE | Win32Helper.SWP_NOSIZE | Win32Helper.SWP_NOACTIVATE);
+        }
+
+        private bool HasOverlappingPopupMenu()
+        {
+            if (!Win32Helper.GetWindowRect(_hWnd, out Win32Helper.RECT overlay)) return false;
+
+            IntPtr popup = IntPtr.Zero;
+            while ((popup = FindWindowEx(IntPtr.Zero, popup, "#32768", null)) != IntPtr.Zero)
+            {
+                if (IsWindowVisible(popup) && Win32Helper.GetWindowRect(popup, out Win32Helper.RECT menu) &&
+                    overlay.Left < menu.Right && menu.Left < overlay.Right &&
+                    overlay.Top < menu.Bottom && menu.Top < overlay.Bottom)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void AttachToTaskbar()
@@ -266,18 +275,24 @@ namespace Kil0bitSystemMonitor
         private void UnregisterAppBar() { if (!_appbarRegistered || _hWnd == IntPtr.Zero) return; APPBARDATA abd = new APPBARDATA { cbSize = Marshal.SizeOf(typeof(APPBARDATA)), hWnd = _hWnd }; SHAppBarMessage(ABM_REMOVE, ref abd); _appbarRegistered = false; }
         private void UpdateVisibility()
         {
+            if (_menuOverlapsOverlay)
+            {
+                _hideDebounceTimer?.Stop();
+                if (_targetAlpha != 0) { _targetAlpha = 0; StartFade(); }
+                return;
+            }
+
             bool show = ShouldShowOverlay();
             if (show)
             {
                 _hideDebounceTimer?.Stop();
-                _targetAlpha = 255;
-                StartFade();
+                if (_targetAlpha != 255) { _targetAlpha = 255; StartFade(); }
             }
             else
             {
                 if (_hideDebounceTimer == null)
                 {
-                    _hideDebounceTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+                    _hideDebounceTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
                     _hideDebounceTimer.Tick += (s, e) => { _hideDebounceTimer.Stop(); if (!ShouldShowOverlay()) { _targetAlpha = 0; StartFade(); } };
                 }
                 if (!_hideDebounceTimer.IsEnabled && _targetAlpha != 0) _hideDebounceTimer.Start();
@@ -302,7 +317,7 @@ namespace Kil0bitSystemMonitor
             if (_currentAlpha < _targetAlpha)
             {
                 // Fading in — make sure window is shown before first pixel appears
-                if (!_overlayVisible) { ShowWindow(_hWnd, 5); _overlayVisible = true; }
+                if (!_overlayVisible) { ShowWindow(_hWnd, 8); _overlayVisible = true; }
                 _currentAlpha = (byte)Math.Min(255, _currentAlpha + step);
             }
             else if (_currentAlpha > _targetAlpha)
@@ -332,11 +347,11 @@ namespace Kil0bitSystemMonitor
                 if (IsShellWindow(fg)) return true;
 
                 // ABN_FULLSCREENAPP fired — shell says a fullscreen app is covering the taskbar
-                if (_shellFullscreen) return false;
+                if (_config.Config.StickToTaskbar && _shellFullscreen) return false;
 
                 // Taskbar rect collapsed = autohide triggered by a fullscreen/exclusive app
                 IntPtr taskbarHwnd = Win32Helper.FindWindow("Shell_TrayWnd", null!);
-                if (taskbarHwnd != IntPtr.Zero && Win32Helper.GetWindowRect(taskbarHwnd, out Win32Helper.RECT tbRect))
+                if (_config.Config.StickToTaskbar && taskbarHwnd != IntPtr.Zero && Win32Helper.GetWindowRect(taskbarHwnd, out Win32Helper.RECT tbRect))
                     if ((tbRect.Bottom - tbRect.Top) <= 4 || (tbRect.Right - tbRect.Left) <= 4) return false;
 
                 // Fallback: check foreground window — catches windowed-fullscreen games that never
@@ -440,7 +455,7 @@ namespace Kil0bitSystemMonitor
         }
 
         // Reserve: worst-case string to measure for stable column width. Null = use live Value width.
-        private class MetricItem { public string Label { get; set; } = ""; public string Value { get; set; } = ""; public string? Reserve { get; set; } = null; }
+        private class MetricItem { public string Label { get; set; } = ""; public string Value { get; set; } = ""; public string? Reserve { get; set; } = null; public bool Warning { get; set; } }
 
         private void UpdateLayer()
         {
@@ -511,15 +526,13 @@ namespace Kil0bitSystemMonitor
                     { _offscreenGraphics.FillPath(pBrush, path); _offscreenGraphics.DrawPath(pPen, path); }
                 }
 
-                // Pick the correct label and accent brushes for this column index
-                Brush sectionLBrush = i == 0 ? netLBrush
-                                    : i == 1 ? cpuLBrush
-                                    : i == 2 ? gpuLBrush
-                                    : dskLBrush;
-                Brush sectionVBrush = i == 0 ? netVBrush
-                                    : i == 1 ? cpuVBrush
-                                    : i == 2 ? gpuVBrush
-                                    : dskVBrush;
+                (Brush sectionLBrush, Brush sectionVBrush) = col.Section switch
+                {
+                    MetricSection.Network => (netLBrush, netVBrush),
+                    MetricSection.Processor => (cpuLBrush, cpuVBrush),
+                    MetricSection.Graphics => (gpuLBrush, gpuVBrush),
+                    _ => (dskLBrush, dskVBrush)
+                };
 
                 float contentX = cx + pad;
                 // Fix: calculate y positions so both text rows are fully contained within h
@@ -530,8 +543,8 @@ namespace Kil0bitSystemMonitor
 
                 Action<MetricItem, float> drawItem = (item, y) => {
                     float lw = GetCachedMeasure(item.Label, font);
-                    _offscreenGraphics.DrawString(item.Label, font, sectionLBrush, contentX, y);
-                    _offscreenGraphics.DrawString(item.Value, font, sectionVBrush, contentX + lw + gap, y);
+                    _offscreenGraphics.DrawString(item.Label, font, item.Warning ? Brushes.Orange : sectionLBrush, contentX, y);
+                    _offscreenGraphics.DrawString(item.Value, font, item.Warning ? Brushes.Orange : sectionVBrush, contentX + lw + gap, y);
                 };
 
                 if (col.Top != null && col.Bottom != null)
@@ -557,27 +570,60 @@ namespace Kil0bitSystemMonitor
             return $"{kbps:F0} KB/s";
         }
 
-        private System.Collections.Generic.List<(MetricItem? Top, MetricItem? Bottom)> PrepareMetricsData()
+        private enum MetricSection { Network, Processor, Graphics, Storage }
+
+        private System.Collections.Generic.List<(MetricItem? Top, MetricItem? Bottom, MetricSection Section)> PrepareMetricsData()
         {
             bool compact = (_config.Config.DisplayStyle ?? "Text") == "Compact";
             var m = _viewModel.Metrics; var c = _config.Config;
 
             MetricItem Pct(string f, string cp, string v)  => new MetricItem { Label = compact ? cp : f, Value = v, Reserve = "100%" };
-            MetricItem Temp(string f, string cp, string v) => new MetricItem { Label = compact ? cp : f, Value = v, Reserve = "100°" };
+            MetricItem Temp(float? value) => new MetricItem
+            {
+                Label = "TMP",
+                Value = value is float temperature ? $"{temperature:F0}°C" : "N/A",
+                Reserve = "100°C"
+            };
             // Reserve "1023 MB/s": widest net format before switching to GB/s (M glyph is wider than K)
-            MetricItem Net(string f, string cp, string v)  => new MetricItem { Label = compact ? cp : f, Value = v, Reserve = "1023 MB/s" };
+            MetricItem Net(string label, string value) => new MetricItem { Label = label, Value = value, Reserve = "1023 MB/s" };
 
-            var list = new System.Collections.Generic.List<(MetricItem?, MetricItem?)>();
+            var list = new System.Collections.Generic.List<(MetricItem?, MetricItem?, MetricSection)>();
 
             if (c.ShowNetUp || c.ShowNetDown)
-                list.Add((c.ShowNetUp ? Net("UP ", "U", m.NetUpText) : null, c.ShowNetDown ? Net("DN ", "D", m.NetDownText) : null));
+                list.Add((c.ShowNetUp ? Net("UP", m.NetUpText) : null, c.ShowNetDown ? Net("DN", m.NetDownText) : null, MetricSection.Network));
 
-            if (c.ShowCpu || c.ShowRam)
-                list.Add((c.ShowCpu ? Pct("CPU", "C", $"{(int)m.CpuUsage}%") : null, c.ShowRam ? Pct("RAM", "R", $"{(int)m.RamPercent}%") : null));
+            MetricItem? cpu = c.ShowCpu ? Pct("CPU", "CPU", $"{(int)m.CpuUsage}%") : null;
+            MetricItem? ram = null;
+            if (c.ShowRam)
+            {
+                ram = c.ShowRamInGb
+                    ? new MetricItem
+                    {
+                        Label = "RAM",
+                        Value = m.RamUsedGb is double used ? $"{used:F1} GB" : "N/A",
+                        Reserve = $"{m.RamTotalGb:F1} GB"
+                    }
+                    : Pct("RAM", "RAM", $"{(int)m.RamPercent}%");
+                if (m.RamPercent >= 90)
+                {
+                    ram.Label = "LOW RAM";
+                    ram.Warning = true;
+                }
+            }
 
-            string tempStr = m.GpuTemperature > 0 ? $"{(int)m.GpuTemperature}°" : "N/A";
+            if (c.ShowCpuCoreTemperature)
+            {
+                var temperature = Temp(m.CpuCoreTemperature ?? m.CpuPackageTemperature);
+                list.Add((cpu, temperature, MetricSection.Processor));
+            }
+            else if (cpu != null)
+            {
+                list.Add((cpu, null, MetricSection.Processor));
+            }
+
             if (c.ShowGpu || c.ShowTemp)
-                list.Add((c.ShowGpu ? Pct("GPU", "G", $"{(int)m.GpuUsage}%") : null, c.ShowTemp ? Temp("TMP", "T", tempStr) : null));
+                list.Add((c.ShowGpu ? Pct("GPU", "GPU", $"{(int)m.GpuUsage}%") : null,
+                    c.ShowTemp ? Temp(m.GpuTemperature > 0 ? m.GpuTemperature : null) : null, MetricSection.Graphics));
 
             if (c.ShowDisk || c.ShowDiskSpeed)
             {
@@ -595,11 +641,23 @@ namespace Kil0bitSystemMonitor
 
                         list.Add((
                             c.ShowDisk ? Pct(cdkLabel, letter, $"{(int)d.SpacePercent}%") : null,
-                            c.ShowDiskSpeed ? Pct("SPD", "S", $"{(int)d.ActivityPercent}%") : null
+                            c.ShowDiskSpeed ? Pct("SPD", "S", $"{(int)d.ActivityPercent}%") : null,
+                            MetricSection.Storage
                         ));
                     }
                 }
             }
+
+            MetricItem? gpuMemory = c.ShowGpuMemory
+                ? new MetricItem
+                {
+                    Label = m.GpuVramLow ? "LOW VRAM" : "VRAM",
+                    Warning = m.GpuVramLow,
+                    Value = m.GpuMemoryUsedGb is double gpuUsed ? $"{gpuUsed:F1} GB" : "N/A",
+                    Reserve = m.GpuMemoryUsedGb >= 100 ? "999.9 GB" : "99.9 GB"
+                }
+                : null;
+            if (ram != null || gpuMemory != null) list.Add((ram, gpuMemory, MetricSection.Processor));
 
             return list;
         }
@@ -681,7 +739,7 @@ namespace Kil0bitSystemMonitor
                 if (taskbar != IntPtr.Zero && Win32Helper.GetWindowRect(taskbar, out Win32Helper.RECT tb)) { int oh = (int)((_config.Config.ShowPods ? 36 : 32) * _dpiScale * (float)_config.Config.ScaleFactor); pos.y = tb.Top + (tb.Bottom - tb.Top - oh) / 2; Marshal.StructureToPtr(pos, lParam, false); }
             }
             if (msg == WM_WINDOWPOSCHANGED) { if (_appbarRegistered) { APPBARDATA abd = new APPBARDATA { cbSize = Marshal.SizeOf(typeof(APPBARDATA)), hWnd = _hWnd }; SHAppBarMessage(ABM_WINDOWPOSCHANGED, ref abd); } return IntPtr.Zero; }
-            if (msg == WM_APPBAR_CALLBACK) { if ((uint)wParam.ToInt32() == ABN_FULLSCREENAPP) { _shellFullscreen = (lParam != IntPtr.Zero); _dispatcher.BeginInvoke(UpdateVisibility); } return IntPtr.Zero; }
+            if (msg == WM_APPBAR_CALLBACK) { if ((uint)wParam.ToInt32() == ABN_FULLSCREENAPP) { _shellFullscreen = _appbarRegistered && (lParam != IntPtr.Zero); _dispatcher.BeginInvoke(UpdateVisibility); } return IntPtr.Zero; }
             if (msg == WM_EXITSIZEMOVE) { if (Win32Helper.GetWindowRect(hWnd, out Win32Helper.RECT r)) { _config.Config.X = r.Left; _config.Config.Y = r.Top; _config.SaveConfig(); } }
             if (msg == WM_SHOW_SETTINGS) { _dispatcher.BeginInvoke(() => App.OpenSettings(_viewModel, _config)); return IntPtr.Zero; }
             if (msg == WM_DPICHANGED) { _currentDpi = (uint)(wParam.ToInt32() & 0xFFFF); _dpiScale = _currentDpi / 96.0f; ClearCaches(); AlignToTaskbarCenter(); UpdateLayer(); return IntPtr.Zero; }
@@ -776,6 +834,24 @@ namespace Kil0bitSystemMonitor
         [DllImport("uxtheme.dll", EntryPoint = "#133")] static extern bool AllowDarkModeForWindow(IntPtr h, bool a);
         [DllImport("uxtheme.dll", EntryPoint = "#135")] static extern int SetPreferredAppMode(int m);
         [DllImport("uxtheme.dll", EntryPoint = "#136")] static extern void FlushMenuThemes();
+        [StructLayout(LayoutKind.Sequential)]
+        private struct GUITHREADINFO
+        {
+            public int cbSize;
+            public uint flags;
+            public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret;
+            public Win32Helper.RECT rcCaret;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetGUIThreadInfo(uint threadId, ref GUITHREADINFO info);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string className, string? title);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint f);
         [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public uint cbSize; public Win32Helper.RECT rcMonitor; public Win32Helper.RECT rcWork; public uint dwFlags; }

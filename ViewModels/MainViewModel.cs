@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Kil0bitSystemMonitor.Models;
 
 namespace Kil0bitSystemMonitor.ViewModels
@@ -14,6 +15,8 @@ namespace Kil0bitSystemMonitor.ViewModels
                 return $"v{version?.Major}.{version?.Minor}.{version?.Build} (Windows 11 Native Edition)";
             }
         }
+
+        public string RuntimeVersion => RuntimeInformation.FrameworkDescription;
 
         private SystemMetrics _metrics = new();
         public SystemMetrics Metrics

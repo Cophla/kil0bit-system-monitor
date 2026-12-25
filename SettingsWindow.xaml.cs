@@ -308,6 +308,9 @@ namespace Kil0bitSystemMonitor
             
             c.ShowCpu = true;
             c.ShowRam = true;
+            c.ShowGpuMemory = true;
+            c.ShowRamInGb = false;
+            c.ShowCpuCoreTemperature = false;
             c.ShowGpu = true;
             c.ShowTemp = true;
             c.ShowDisk = true;

@@ -5,6 +5,8 @@ using System.Windows.Interop;
 using Kil0bitSystemMonitor.ViewModels;
 using Kil0bitSystemMonitor.Services;
 using Kil0bitSystemMonitor.Helpers;
+using ContextMenu = System.Windows.Controls.ContextMenu;
+using MenuItem = System.Windows.Controls.MenuItem;
 
 namespace Kil0bitSystemMonitor
 {

@@ -1,4 +1,4 @@
-# kil0bit System Monitor — User Guide (v3.0.0)
+# kil0bit System Monitor — User Guide (v4.0.0)
 
 A complete guide to using, customizing, and mastering your hardware telemetry overlay.
 
@@ -7,10 +7,7 @@ A complete guide to using, customizing, and mastering your hardware telemetry ov
 ## 🛠️ Getting Started
 
 ### 1. Installation
-The app is provided as a unified installer:
-- **`Kil0bitSystemMonitor-Setup.exe`**: A high-performance setup that handles your Start Menu, Desktop shortcuts, and ensures the app is registered correctly for startup.
-
-Download the latest version from [GitHub Releases](https://github.com/kil0bit-kb/kil0bit-system-monitor/releases) and launch.
+Install the [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/11.0), then download and run **`Kil0bitSystemMonitor-v4.0.0-Setup.exe`** from [GitHub Releases](https://github.com/kil0bit-kb/kil0bit-system-monitor/releases). Setup adds a Start menu shortcut and offers an optional desktop shortcut.
 
 ---
 
@@ -59,7 +56,7 @@ Open the **Settings Window** to customize your experience:
 ### 📊 Monitoring & Sensors
 - **Sensor Selection**: Choose which metrics you want to see (CPU, RAM, NET, GPU, DISK).
 - **Network Adapter**: If you have multiple network cards (Wi-Fi, Ethernet, VPN), pick the one you want to track.
-- **Multi-Disk Selection**: In v3.0, you can select multiple drives simultaneously. The overlay will dynamically adjust to show activity (C:DK, D:DK, etc.) for each drive you select. Pick up to 9 drives for a balanced 3x3 layout.
+- **Multi-Disk Selection**: Select up to nine drives to display activity in a 3×3 layout. The overlay shows a label for each drive, such as C:DK or D:DK.
 
 ### 🎨 Appearance & Design
 - **Accent Color**: Pick a color that matches your Windows theme.
@@ -77,7 +74,7 @@ A: Go to **Monitoring** settings and ensure at least one sensor is toggled **ON*
 A: Ensure "Launch on Windows Startup" is enabled in **General** settings. This registers the app in your user registry for a seamless boot experience.
 
 **Q: Windows says "Unknown Publisher" or "SmartScreen" prevents it from running.**  
-A: This happens because the app is a local, independent release. Click **"More Info"** and then **"Run Anyway"**. v3.0 is a lightweight, zero-bloat build with no telemetry or external tracking.
+A: Windows SmartScreen may flag a new installer. Check that you downloaded it from the project's GitHub Releases page.
 
 **Q: My network speed shows 0 KB/s.**  
 A: In **Monitoring** settings, select the correct active Network Adapter from the dropdown menu.

@@ -13,8 +13,14 @@ namespace Kil0bitSystemMonitor.Models
     public class SystemMetrics
     {
         public float CpuUsage { get; set; }
+        public float? CpuCoreTemperature { get; set; }
+        public float? CpuPackageTemperature { get; set; }
         public float RamPercent { get; set; }
+        public double? RamUsedGb { get; set; }
+        public double RamTotalGb { get; set; }
         public float GpuUsage { get; set; }
+        public double? GpuMemoryUsedGb { get; set; }
+        public bool GpuVramLow { get; set; }
         public float GpuTemperature { get; set; }
         public float NetUpKbps { get; set; }
         public float NetDownKbps { get; set; }
@@ -31,8 +37,11 @@ namespace Kil0bitSystemMonitor.Models
         private bool _lockPosition = false;
         private bool _launchOnStartup = false;
         private bool _showCpu = true;
+        private bool _showCpuCoreTemperature;
         private bool _showRam = true;
+        private bool _showRamInGb;
         private bool _showGpu = true;
+        private bool _showGpuMemory = true;
         private bool _showTemp = true;
         private bool _showDisk = true;
         private bool _showDiskSpeed = true;
@@ -78,8 +87,11 @@ namespace Kil0bitSystemMonitor.Models
         public bool LaunchOnStartup { get => _launchOnStartup; set { _launchOnStartup = value; OnPropertyChanged(); } }
 
         public bool ShowCpu { get => _showCpu; set { _showCpu = value; OnPropertyChanged(); } }
+        public bool ShowCpuCoreTemperature { get => _showCpuCoreTemperature; set { _showCpuCoreTemperature = value; OnPropertyChanged(); } }
         public bool ShowRam { get => _showRam; set { _showRam = value; OnPropertyChanged(); } }
+        public bool ShowRamInGb { get => _showRamInGb; set { _showRamInGb = value; OnPropertyChanged(); } }
         public bool ShowGpu { get => _showGpu; set { _showGpu = value; OnPropertyChanged(); } }
+        public bool ShowGpuMemory { get => _showGpuMemory; set { _showGpuMemory = value; OnPropertyChanged(); } }
         public bool ShowTemp { get => _showTemp; set { _showTemp = value; OnPropertyChanged(); } }
         public bool ShowDisk { get => _showDisk; set { _showDisk = value; OnPropertyChanged(); } }
         public bool ShowDiskSpeed { get => _showDiskSpeed; set { _showDiskSpeed = value; OnPropertyChanged(); } }
