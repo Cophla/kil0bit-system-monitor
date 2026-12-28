@@ -31,6 +31,9 @@ jobs:
           -p:DebugSymbols=false `
           -o release-output
 
+    - name: Download PawnIO installer
+      run: ./Get-PawnIOSetup.ps1
+
     - name: Verify Installer Build (Dry Run)
       run: |
         $project = [xml](Get-Content Kil0bitSystemMonitor.csproj -Raw)

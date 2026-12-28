@@ -7,9 +7,9 @@
 **The high-precision, low-latency system monitor for Windows 11.**  
 Built with C#, WPF, and raw Win32 power  
 
-[Releases](https://github.com/kil0bit-kb/kil0bit-system-monitor/releases) | [User Guide](GUIDE.md) | [Report Bug](https://github.com/kil0bit-kb/kil0bit-system-monitor/issues)
+[Releases](https://github.com/Cophla/kil0bit-system-monitor/releases) | [User Guide](GUIDE.md) | [Report Bug](https://github.com/kil0bit-kb/kil0bit-system-monitor/issues)
 
-[![GitHub release](https://img.shields.io/github/v/release/kil0bit-kb/kil0bit-system-monitor?style=flat-square)](https://github.com/kil0bit-kb/kil0bit-system-monitor/releases)
+[![GitHub release](https://img.shields.io/github/v/release/kil0bit-kb/kil0bit-system-monitor?style=flat-square)](https://github.com/Cophla/kil0bit-system-monitor/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 [![.NET 11](https://img.shields.io/badge/.NET-11.0-blueviolet?style=flat-square)](https://dotnet.microsoft.com/en-us/download/dotnet/11.0)
 
@@ -65,8 +65,8 @@ Kil0bit System Monitor is a modern successor to legacy taskbar monitors. It’s 
 Install the [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/11.0) for your system.
 
 ### 2. Download the Installer
-Head over to the [**Releases**](https://github.com/kil0bit-kb/kil0bit-system-monitor/releases) page and download:
-- **`Kil0bitSystemMonitor-v4.0.0-Setup.exe`**
+Head over to the [**Releases**](https://github.com/Cophla/kil0bit-system-monitor/releases) page and download:
+- **`Kil0bitSystemMonitor-v4.0.1-Setup.exe`**
 
 ### 3. Run & Enjoy
 Run setup from the Windows administrator account that will use the monitor. Approve the Windows prompt once during installation. Setup installs to Program Files and registers an elevated launch task for that account. Start the monitor through its installed Start menu or desktop shortcut. **Launch on Startup** uses the same elevated launch path when enabled.
@@ -96,7 +96,8 @@ The resulting executable will be in `bin/Release/net11.0-windows7.0/`.
 Run this from the repository root in PowerShell.
 
 ```powershell
-$version = '4.0.0'
+$version = '4.0.1'
+.\Get-PawnIOSetup.ps1
 dotnet publish .\Kil0bitSystemMonitor.csproj -c Release --self-contained false `
   -p:PublishSingleFile=false -p:DebugType=none -p:DebugSymbols=false `
   "-p:Version=$version" -o release-output
@@ -104,7 +105,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
 & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' .\installer.iss "/DAppVersion=$version"
 ```
 
-The installer is written to `Output/Kil0bitSystemMonitor-v4.0.0-Setup.exe`.
+The installer is written to `Output/Kil0bitSystemMonitor-v4.0.1-Setup.exe`.
 
 ---
 
@@ -130,6 +131,8 @@ The installer is written to `Output/Kil0bitSystemMonitor-v4.0.0-Setup.exe`.
 
 CPU core temperature readings use [Libre Hardware Monitor 0.9.6](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6), licensed under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/).
 
-If **Hottest CPU Core** shows **N/A**, install the official [PawnIO driver](https://pawnio.eu/), then restart the monitor. If sensor access is still unavailable, try running the monitor as administrator. **TMP** in the CPU section shows the hottest available core or falls back to the CPU package temperature.
+Setup includes the official [PawnIO 2.2.0 installer](https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0) for CPU temperature monitoring on 64-bit Windows. The driver installation option is selected by default when setup detects a missing or older version. If **Hottest CPU Core** shows **N/A**, check that PawnIO is installed, restart if setup requested it, and run the monitor as administrator. **TMP** in the CPU section shows the hottest available core or falls back to the CPU package temperature.
+
+The PawnIO driver is distributed under the [GNU GPL and its linking exception](https://github.com/namazso/PawnIO#readme). [PawnIO driver source code](https://github.com/namazso/PawnIO)
 
 Built with ❤️ by **KB - kil0bit**.

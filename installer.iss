@@ -1,5 +1,11 @@
 ; Kil0bit System Monitor Inno Setup script
 
+#define PawnIOInstaller "PawnIO_setup.exe"
+#define PawnIOSha256 "1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032"
+#if LowerCase(GetSHA256OfFile(AddBackslash(SourcePath) + PawnIOInstaller)) != PawnIOSha256
+  #error PawnIO_setup.exe must match the official PawnIO 2.2.0 installer.
+#endif
+
 ; The framework-dependent publish stores the sensor library under its runtime folders.
 #if !FileExists(AddBackslash(SourcePath) + "release-output\runtimes\win-x64\lib\net10.0\LibreHardwareMonitorLib.dll")
   #error The published Libre Hardware Monitor library is missing from release-output.
@@ -30,9 +36,11 @@ UninstallDisplayIcon={app}\Kil0bitSystemMonitor.exe
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
+Name: "pawnio"; Description: "Install the PawnIO driver for CPU temperature monitoring"; Check: NeedsPawnIO
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
+Source: "{#PawnIOInstaller}"; Flags: dontcopy noencryption
 Source: "RegisterLaunchTasks.ps1"; Flags: dontcopy
 ; The source path will be where dotnet publish outputs the files
 Source: "release-output\Kil0bitSystemMonitor.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -53,8 +61,8 @@ Root: HKCU; Subkey: "Software\Kil0bit\SystemMonitor"; ValueType: none; ValueName
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Kil0bitSystemMonitor"; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN ""Kil0bit System Monitor"""; Description: "{cm:LaunchProgram,Kil0bit System Monitor}"; Flags: runhidden postinstall skipifsilent; Check: ElevatedLaunchReady
-Filename: "{app}\Kil0bitSystemMonitor.exe"; Description: "{cm:LaunchProgram,Kil0bit System Monitor}"; Flags: nowait postinstall skipifsilent; Check: not ElevatedLaunchReady
+Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN ""Kil0bit System Monitor"""; Description: "{cm:LaunchProgram,Kil0bit System Monitor}"; Flags: runhidden postinstall skipifsilent; Check: ElevatedLaunchReady and MayLaunchMonitor
+Filename: "{app}\Kil0bitSystemMonitor.exe"; Description: "{cm:LaunchProgram,Kil0bit System Monitor}"; Flags: nowait postinstall skipifsilent; Check: not ElevatedLaunchReady and MayLaunchMonitor
 
 [UninstallRun]
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""Kil0bit System Monitor"" /F"; Flags: runhidden; RunOnceId: "DeleteMonitorLaunchTask"
@@ -63,6 +71,31 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""Kil0bit System Monito
 [Code]
 var
   LaunchTasksRegistered: Boolean;
+  PawnIORestartRequired: Boolean;
+
+function NeedsPawnIO: Boolean;
+var
+  Major, Minor: Cardinal;
+begin
+  Result := False;
+  if not IsWin64 then
+    Exit;
+  Result := not (
+    RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\PawnIO') and
+    RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO', 'VersionMajor', Major) and
+    RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO', 'VersionMinor', Minor) and
+    ((Major > 2) or ((Major = 2) and (Minor >= 2))));
+end;
+
+function NeedRestart: Boolean;
+begin
+  Result := PawnIORestartRequired;
+end;
+
+function MayLaunchMonitor: Boolean;
+begin
+  Result := not PawnIORestartRequired;
+end;
 
 function ElevatedLaunchReady: Boolean;
 begin
@@ -70,10 +103,34 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ExitCode: Integer;
 begin
   Result := '';
   if CompareText(ExpandConstant('{app}'), ExpandConstant('{autopf}\Kil0bit System Monitor')) <> 0 then
+  begin
     Result := 'Install Kil0bit System Monitor in its default Program Files folder to enable administrator launch.';
+    Exit;
+  end;
+
+  if not (WizardIsTaskSelected('pawnio') and NeedsPawnIO) then
+    Exit;
+
+  ExtractTemporaryFile('{#PawnIOInstaller}');
+  if not Exec(ExpandConstant('{tmp}\{#PawnIOInstaller}'), '-install -silent',
+    '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+    Log(Format('Could not start PawnIO setup (Windows error %d).', [ExitCode]))
+  else
+  begin
+    Log(Format('PawnIO setup returned exit code %d.', [ExitCode]));
+    if (ExitCode = 0) or (ExitCode = 3010) then
+    begin
+      PawnIORestartRequired := ExitCode = 3010;
+      Exit;
+    end;
+  end;
+
+  SuppressibleMsgBox(Format('PawnIO setup failed (code %d). Kil0bit System Monitor will still install. CPU temperature may be unavailable until PawnIO is installed.', [ExitCode]), mbInformation, MB_OK, IDOK);
 end;
 
 procedure RegisterLaunchTasks;

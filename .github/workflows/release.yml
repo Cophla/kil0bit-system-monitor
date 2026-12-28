@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'New version (e.g. 4.0.0)'
+        description: 'New version (e.g. 4.0.1)'
         required: true
-        default: '4.0.0'
+        default: '4.0.1'
 
 jobs:
   release:
@@ -39,6 +39,9 @@ jobs:
           -p:DebugSymbols=false `
           "-p:Version=$env:APP_VERSION" `
           -o release-output
+
+    - name: Download PawnIO installer
+      run: ./Get-PawnIOSetup.ps1
 
     - name: Build Inno Setup Installer
       shell: pwsh
