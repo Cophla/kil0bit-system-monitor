@@ -87,7 +87,9 @@ namespace Kil0bitSystemMonitor.Services
 
         // --- Win32 for DLL loading ---
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern IntPtr LoadLibrary(string lpFileName);
+        private static extern IntPtr LoadLibraryEx(string lpFileName, IntPtr hFile, uint dwFlags);
+
+        private const uint LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x00000800;
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool FreeLibrary(IntPtr hModule);
@@ -122,11 +124,11 @@ namespace Kil0bitSystemMonitor.Services
             try
             {
                 // atiadlxx.dll is the 64-bit AMD Display Library — ships with Radeon driver
-                _hDll = LoadLibrary("atiadlxx.dll");
+                _hDll = LoadLibraryEx("atiadlxx.dll", IntPtr.Zero, LOAD_LIBRARY_SEARCH_SYSTEM32);
                 if (_hDll == IntPtr.Zero)
                 {
                     // 32-bit fallback
-                    _hDll = LoadLibrary("atiadlxy.dll");
+                    _hDll = LoadLibraryEx("atiadlxy.dll", IntPtr.Zero, LOAD_LIBRARY_SEARCH_SYSTEM32);
                     if (_hDll == IntPtr.Zero) return;
                 }
 

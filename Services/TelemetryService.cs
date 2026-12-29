@@ -369,14 +369,29 @@ namespace Kil0bitSystemMonitor.Services
             catch { }
         }
 
+        private static string? FindNvidiaSmi()
+        {
+            string systemPath = System.IO.Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe");
+            if (System.IO.File.Exists(systemPath)) return systemPath;
+
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (string.IsNullOrEmpty(programFiles)) return null;
+
+            string driverPath = System.IO.Path.Combine(programFiles, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe");
+            return System.IO.File.Exists(driverPath) ? driverPath : null;
+        }
+
         private System.Collections.Generic.List<string> GetNvidiaGpus()
         {
             var list = new System.Collections.Generic.List<string>();
+            string? smiPath = FindNvidiaSmi();
+            if (smiPath == null) return list;
+
             try
             {
                 using (var process = new Process())
                 {
-                    process.StartInfo.FileName = "nvidia-smi";
+                    process.StartInfo.FileName = smiPath;
                     process.StartInfo.Arguments = "--query-gpu=name --format=csv,noheader";
                     process.StartInfo.UseShellExecute = false;
                     process.StartInfo.RedirectStandardOutput = true;
@@ -577,16 +592,10 @@ namespace Kil0bitSystemMonitor.Services
 
             try
             {
-                string smiPath = "nvidia-smi";
+                string? smiPath = FindNvidiaSmi();
+                if (smiPath == null) return;
+
                 int index = _config.Config.GpuIndex;
-                if (!System.IO.File.Exists(smiPath))
-                {
-                    var commonPaths = new[] { 
-                        @"C:\Windows\System32\nvidia-smi.exe",
-                        @"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe"
-                    };
-                    foreach (var p in commonPaths) if (System.IO.File.Exists(p)) { smiPath = p; break; }
-                }
 
                 _smiProcess = new Process();
                 _smiProcess.StartInfo.FileName = smiPath;
@@ -871,25 +880,10 @@ namespace Kil0bitSystemMonitor.Services
                 }
 
                 // Method 1: nvidia-smi (Reliable fallback for NVIDIA)
-                if (_isNvidiaSelected)
+                if (_isNvidiaSelected && FindNvidiaSmi() is string smiPath)
                 {
                     try
                     {
-                        string smiPath = "nvidia-smi";
-                        // Try common locations if not in PATH
-                        if (!System.IO.File.Exists(smiPath))
-                        {
-                            var commonPaths = new[] { 
-                                @"C:\Windows\System32\nvidia-smi.exe",
-                                @"Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe"
-                            };
-                            foreach (var p in commonPaths)
-                            {
-                                string fullPath = System.IO.Path.IsPathRooted(p) ? p : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), p);
-                                if (System.IO.File.Exists(fullPath)) { smiPath = fullPath; break; }
-                            }
-                        }
-
                         using (var process = new Process())
                         {
                             process.StartInfo.FileName = smiPath;

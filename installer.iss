@@ -36,7 +36,8 @@ UninstallDisplayIcon={app}\Kil0bitSystemMonitor.exe
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "pawnio"; Description: "Install the PawnIO driver for CPU temperature monitoring"; Check: NeedsPawnIO
+Name: "pawnio"; Description: "Install the PawnIO driver for CPU temperature monitoring"; Flags: unchecked; Check: NeedsPawnIO
+Name: "adminlaunch"; Description: "Enable administrator launch (Needed for CPU temperature monitoring)"; Flags: unchecked
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
@@ -138,26 +139,35 @@ var
   Arguments, StartupKey, StartupCommand, OutputLine: String;
   ExitCode, I: Integer;
   Output: TExecOutput;
+  EnableAdminLaunch, TasksUpdated: Boolean;
 begin
+  EnableAdminLaunch := WizardIsTaskSelected('adminlaunch');
   ExtractTemporaryFile('RegisterLaunchTasks.ps1');
   Arguments := '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "' +
     ExpandConstant('{tmp}\RegisterLaunchTasks.ps1') + '" -InstallDirectory "' + ExpandConstant('{app}') + '"';
+  if not EnableAdminLaunch then
+    Arguments := Arguments + ' -Disable';
   ExitCode := -1;
+  TasksUpdated := False;
   if ExecAndCaptureOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Arguments,
     '', SW_HIDE, ewWaitUntilTerminated, ExitCode, Output) then
   begin
-    LaunchTasksRegistered := ExitCode = 0;
+    TasksUpdated := ExitCode = 0;
     for I := 0 to GetArrayLength(Output.StdErr) - 1 do
     begin
       OutputLine := Output.StdErr[I];
       Log(OutputLine);
     end;
   end;
+  LaunchTasksRegistered := EnableAdminLaunch and TasksUpdated;
 
-  if not LaunchTasksRegistered then
+  if not TasksUpdated then
   begin
-    Log(Format('Elevated launch task registration failed with exit code %d.', [ExitCode]));
-    SuppressibleMsgBox('Setup could not register automatic administrator launch. You can start the monitor normally or use Run as administrator.', mbInformation, MB_OK, IDOK);
+    Log(Format('Administrator launch task update failed with exit code %d.', [ExitCode]));
+    if EnableAdminLaunch then
+      SuppressibleMsgBox('Setup could not enable administrator launch. You can start the monitor normally or use Run as administrator.', mbInformation, MB_OK, IDOK)
+    else
+      SuppressibleMsgBox('Setup could not remove existing administrator launch tasks. New shortcuts start the monitor normally. Review the Kil0bit System Monitor tasks in Windows Task Scheduler.', mbInformation, MB_OK, IDOK);
   end;
 
   StartupKey := 'Software\Microsoft\Windows\CurrentVersion\Run';

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'New version (e.g. 4.0.1)'
+        description: 'New version (e.g. 4.0.2)'
         required: true
-        default: '4.0.1'
+        default: '4.0.2'
 
 jobs:
   release:

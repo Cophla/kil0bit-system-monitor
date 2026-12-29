@@ -66,10 +66,10 @@ Install the [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/en-us/downloa
 
 ### 2. Download the Installer
 Head over to the [**Releases**](https://github.com/Cophla/kil0bit-system-monitor/releases) page and download:
-- **`Kil0bitSystemMonitor-v4.0.1-Setup.exe`**
+- **`Kil0bitSystemMonitor-v4.0.2-Setup.exe`**
 
 ### 3. Run & Enjoy
-Run setup from the Windows administrator account that will use the monitor. Approve the Windows prompt once during installation. Setup installs to Program Files and registers an elevated launch task for that account. Start the monitor through its installed Start menu or desktop shortcut. **Launch on Startup** uses the same elevated launch path when enabled.
+Approve the Windows prompt to install the monitor in Program Files. The monitor starts with standard privileges by default. If CPU temperature needs elevated access, select **Enable administrator launch** during setup from the administrator account that will use the monitor. The installed shortcuts and **Launch on Startup** use that option. On upgrade, leaving it unchecked removes the previous elevated launch tasks.
 
 ---
 
@@ -96,7 +96,7 @@ The resulting executable will be in `bin/Release/net11.0-windows7.0/`.
 Run this from the repository root in PowerShell.
 
 ```powershell
-$version = '4.0.1'
+$version = '4.0.2'
 .\Get-PawnIOSetup.ps1
 dotnet publish .\Kil0bitSystemMonitor.csproj -c Release --self-contained false `
   -p:PublishSingleFile=false -p:DebugType=none -p:DebugSymbols=false `
@@ -105,7 +105,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
 & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' .\installer.iss "/DAppVersion=$version"
 ```
 
-The installer is written to `Output/Kil0bitSystemMonitor-v4.0.1-Setup.exe`.
+The installer is written to `Output/Kil0bitSystemMonitor-v4.0.2-Setup.exe`.
 
 ---
 
@@ -131,7 +131,7 @@ The installer is written to `Output/Kil0bitSystemMonitor-v4.0.1-Setup.exe`.
 
 CPU core temperature readings use [Libre Hardware Monitor 0.9.6](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6), licensed under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/).
 
-Setup includes the official [PawnIO 2.2.0 installer](https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0) for CPU temperature monitoring on 64-bit Windows. The driver installation option is selected by default when setup detects a missing or older version. If **Hottest CPU Core** shows **N/A**, check that PawnIO is installed, restart if setup requested it, and run the monitor as administrator. **TMP** in the CPU section shows the hottest available core or falls back to the CPU package temperature.
+Setup includes the official [PawnIO 2.2.0 installer](https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0) for CPU temperature monitoring on 64-bit Windows. When setup detects a missing or older version, select **Install the PawnIO driver for CPU temperature monitoring** if you want it. A compatible installed driver remains available. If **Hottest CPU Core** shows **N/A**, check that PawnIO is installed, restart if setup requested it, and try running the monitor as administrator. **TMP** in the CPU section shows the hottest available core or falls back to the CPU package temperature.
 
 The PawnIO driver is distributed under the [GNU GPL and its linking exception](https://github.com/namazso/PawnIO#readme). [PawnIO driver source code](https://github.com/namazso/PawnIO)
 

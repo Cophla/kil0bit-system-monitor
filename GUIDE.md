@@ -1,4 +1,4 @@
-# kil0bit System Monitor — User Guide (v4.0.1)
+# kil0bit System Monitor — User Guide (v4.0.2)
 
 A complete guide to using, customizing, and mastering your hardware telemetry overlay.
 
@@ -7,7 +7,7 @@ A complete guide to using, customizing, and mastering your hardware telemetry ov
 ## 🛠️ Getting Started
 
 ### 1. Installation
-Install the [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/11.0), then download and run **`Kil0bitSystemMonitor-v4.0.1-Setup.exe`** from [GitHub Releases](https://github.com/Cophla/kil0bit-system-monitor/releases). Setup adds a Start menu shortcut and offers an optional desktop shortcut.
+Install the [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/11.0), then download and run **`Kil0bitSystemMonitor-v4.0.2-Setup.exe`** from [GitHub Releases](https://github.com/Cophla/kil0bit-system-monitor/releases). Setup adds a Start menu shortcut and offers an optional desktop shortcut.
 
 ---
 
