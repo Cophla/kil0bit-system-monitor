@@ -6,7 +6,7 @@ namespace Kil0bitSystemMonitor.Models
     public class DiskMetric
     {
         public string Name { get; set; } = "";
-        public float SpacePercent { get; set; }
+        public System.Collections.Generic.List<(string Drive, float? FreePercent)> Volumes { get; } = new();
         public float ActivityPercent { get; set; }
     }
 
@@ -33,6 +33,7 @@ namespace Kil0bitSystemMonitor.Models
 
     public class AppConfig : System.ComponentModel.INotifyPropertyChanged
     {
+        internal const int DefaultUpdateInterval = 5000;
         private bool _showOverlay = true;
         private bool _lockPosition = false;
         private bool _launchOnStartup = false;
@@ -65,7 +66,7 @@ namespace Kil0bitSystemMonitor.Models
         private int _columnSpacing = 6;
 
         private string _theme = "Default";
-        private int _updateInterval = 1000;
+        private int _updateInterval = DefaultUpdateInterval;
         private int _gpuIndex = 0;
         private bool _showPods = true;
         private string _podColorHex = "#0FFFFFFF"; 

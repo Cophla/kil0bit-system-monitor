@@ -17,7 +17,6 @@ namespace Kil0bitSystemMonitor
             Kil0bitSystemMonitor.Helpers.Win32Helper.SetCurrentProcessExplicitAppUserModelID("Kil0bit.SystemMonitor.Main.v3");
         }
 
-        private Window? m_dummyWindow;
         private OverlayWindow? m_overlay;
         private Kil0bitSystemMonitor.Services.TelemetryService? m_telemetry;
         private static System.Threading.Mutex? s_mutex;
@@ -56,28 +55,10 @@ namespace Kil0bitSystemMonitor
             
             var config = new Kil0bitSystemMonitor.Services.ConfigService();
             
-            m_dummyWindow = new Window();
-            m_dummyWindow.Title = "Kil0bit System Monitor Host";
-            m_dummyWindow.Width = 0;
-            m_dummyWindow.Height = 0;
-            m_dummyWindow.WindowStyle = WindowStyle.None;
-            m_dummyWindow.ShowInTaskbar = false;
-            m_dummyWindow.Opacity = 0;
-            
-            m_dummyWindow.Show();
-            m_dummyWindow.Hide();
-
-            IntPtr dummyHWnd = new System.Windows.Interop.WindowInteropHelper(m_dummyWindow).Handle;
-
             m_telemetry = new Kil0bitSystemMonitor.Services.TelemetryService(config);
             var viewModel = new Kil0bitSystemMonitor.ViewModels.MainViewModel();
             viewModel.Config = config.Config;
 
-            string iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "icon.ico");
-            if (!System.IO.File.Exists(iconPath)) iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "icon.png");
-            
-            Kil0bitSystemMonitor.Helpers.Win32Helper.SetAppIcon(dummyHWnd, iconPath);
-            
             m_overlay = new OverlayWindow(viewModel, config, m_telemetry);
 
             string[] args = System.Environment.GetCommandLineArgs();
@@ -109,7 +90,6 @@ namespace Kil0bitSystemMonitor
             {
                 m_overlay?.Dispose();
                 m_telemetry?.Dispose();
-                m_dummyWindow?.Close();
                 s_mutex?.ReleaseMutex();
                 s_mutex?.Dispose();
             }

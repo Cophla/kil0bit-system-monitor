@@ -66,7 +66,7 @@ Install the [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/en-us/downloa
 
 ### 2. Download the Installer
 Head over to the [**Releases**](https://github.com/Cophla/kil0bit-system-monitor/releases) page and download:
-- **`Kil0bitSystemMonitor-v4.0.2-Setup.exe`**
+- **`Kil0bitSystemMonitor-v4.0.3-Setup.exe`**
 
 ### 3. Run & Enjoy
 Approve the Windows prompt to install the monitor in Program Files. The monitor starts with standard privileges by default. If CPU temperature needs elevated access, select **Enable administrator launch** during setup from the administrator account that will use the monitor. The installed shortcuts and **Launch on Startup** use that option. On upgrade, leaving it unchecked removes the previous elevated launch tasks.
@@ -96,7 +96,7 @@ The resulting executable will be in `bin/Release/net11.0-windows7.0/`.
 Run this from the repository root in PowerShell.
 
 ```powershell
-$version = '4.0.2'
+$version = '4.0.3'
 .\Get-PawnIOSetup.ps1
 dotnet publish .\Kil0bitSystemMonitor.csproj -c Release --self-contained false `
   -p:PublishSingleFile=false -p:DebugType=none -p:DebugSymbols=false `
@@ -105,7 +105,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
 & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' .\installer.iss "/DAppVersion=$version"
 ```
 
-The installer is written to `Output/Kil0bitSystemMonitor-v4.0.2-Setup.exe`.
+The installer is written to `Output/Kil0bitSystemMonitor-v4.0.3-Setup.exe`.
 
 ---
 

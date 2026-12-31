@@ -25,25 +25,28 @@ namespace Kil0bitSystemMonitor.Services
         private static readonly System.Text.RegularExpressions.Regex CpuCoreSensorName =
             new(@"\A(?:CPU )?(?:(?:P|E)-)?Core(?: #[0-9]+)?\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         private class DiskCounterSet : IDisposable {
-            public PerformanceCounter Usage { get; set; } = null!;
-            public PerformanceCounter Read { get; set; } = null!;
-            public PerformanceCounter Write { get; set; } = null!;
-            public void Dispose() { Usage?.Dispose(); Read?.Dispose(); Write?.Dispose(); }
+            public string[] DriveLetters { get; init; } = Array.Empty<string>();
+            public PerformanceCounter? Usage { get; init; }
+            public void Dispose() => Usage?.Dispose();
         }
         private System.Collections.Generic.Dictionary<string, DiskCounterSet> _diskCounters = new();
         private System.Collections.Generic.Dictionary<string, PerformanceCounter> _gpuCounters = new();
         private string? _selectedGpuLuid; // Lowercase luid e.g. "0x00000000_0x0000e3aa"
+        private DxgiAdapters.Adapter? _selectedGpu;
         private int _nvidiaGlobalIndex = -1;
         private bool _isNvidiaSelected = false;
         private Process? _smiProcess;
+        private sealed record NvidiaSample(Process Process, float Usage, float Temperature, long Timestamp);
+        private volatile NvidiaSample? _nvidiaSample;
+        private long _lastSmiStart;
+        private static readonly TimeSpan SmiRecoveryInterval = TimeSpan.FromSeconds(8);
         private System.Timers.Timer? _timer;
-        private float _nvidiaUsageValue = 0;
-        private float _nvidiaTempValue = 0;
         private AmdAdlService? _adlService;
         
         private long _lastNetUp;
         private long _lastNetDown;
         private DateTime _lastNetTime;
+        private string? _lastNetworkAdapter;
         private System.Collections.Generic.List<System.IO.DriveInfo> _cachedDrives = new();
         private DateTime _lastDriveRefresh = DateTime.MinValue;
         private System.Net.NetworkInformation.NetworkInterface[]? _cachedNetworkInterfaces;
@@ -67,8 +70,19 @@ namespace Kil0bitSystemMonitor.Services
             catch { }
             return disks.OrderBy(d => d).ToList();
         }
+
+        internal static string[] GetDiskDriveLetters(string disk) =>
+            disk.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Where(part => part.Length == 2 && part[1] == ':' && char.IsAsciiLetter(part[0]))
+                .Select(part => part.ToUpperInvariant())
+                .Distinct()
+                .ToArray();
         public static System.Collections.Generic.List<string> GetAvailableGpus()
         {
+            var adapters = DxgiAdapters.Enumerate();
+            if (adapters.Count > 0)
+                return adapters.Select(adapter => adapter.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
             var gpus = new System.Collections.Generic.List<string>();
             try
             {
@@ -155,6 +169,11 @@ namespace Kil0bitSystemMonitor.Services
         private static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX lpBuffer);
 
         private readonly ConfigService _config;
+        private readonly object _samplingLock = new();
+        private int _gpuRefreshPending;
+        private int _diskRefreshPending;
+        private int _disposeRequested;
+        private bool IsDisposing => System.Threading.Volatile.Read(ref _disposeRequested) != 0;
 
         public TelemetryService(ConfigService config)
         {
@@ -164,28 +183,44 @@ namespace Kil0bitSystemMonitor.Services
             _config.Config.PropertyChanged += Config_PropertyChanged;
             
             // Perform heavy initialization in background to keep UI thread free
-            _ = System.Threading.Tasks.Task.Run(() => {
-                try 
+            _gpuRefreshPending = 1;
+            _diskRefreshPending = 1;
+            _ = System.Threading.Tasks.Task.Run(() =>
+            {
+                lock (_samplingLock)
                 {
-                    InitializeGpu();
-                    InitializeDisk();
-                    InitializeNetwork();
-                    _lastNetTime = DateTime.Now;
+                    if (IsDisposing) return;
+                    _timer = new System.Timers.Timer(_config.Config.UpdateInterval) { AutoReset = false };
+                    _timer.Elapsed += (s, e) => SampleMetrics();
+                    SampleMetrics();
+                }
+            });
+        }
 
-                    _timer = new System.Timers.Timer(_config.Config.UpdateInterval);
-                    _timer.AutoReset = false; 
-                    _timer.Elapsed += (s, e) =>
-                    {
-                        try   { UpdateMetrics(); }
-                        finally { _timer?.Start(); } 
-                    };
-                    _timer.Start();
-
-                    // Perform first update immediately
+        private void SampleMetrics()
+        {
+            lock (_samplingLock)
+            {
+                if (IsDisposing) return;
+                try
+                {
+                    if (System.Threading.Interlocked.Exchange(ref _gpuRefreshPending, 0) != 0) InitializeGpu();
+                    if (System.Threading.Interlocked.Exchange(ref _diskRefreshPending, 0) != 0) InitializeDisk();
                     UpdateMetrics();
                 }
-                catch { }
-            });
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"Telemetry sampling failed: {ex.Message}");
+                }
+                finally
+                {
+                    if (!IsDisposing && _timer != null)
+                    {
+                        _timer.Interval = _config.Config.UpdateInterval;
+                        _timer.Start();
+                    }
+                }
+            }
         }
 
         private void InitializeGpu()
@@ -193,104 +228,55 @@ namespace Kil0bitSystemMonitor.Services
             try 
             {
                 string selectedName = _config.Config.GpuAdapter;
+                var adapters = DxgiAdapters.Enumerate();
+                _selectedGpu = null;
                 _selectedGpuLuid = null;
                 _nvidiaGlobalIndex = -1;
                 _isNvidiaSelected = false;
+                _lastGpuTempTime = DateTime.MinValue;
 
-                // Dispose existing counters
-                foreach (var c in _gpuCounters.Values) c.Dispose();
+                foreach (var counter in _gpuCounters.Values) counter.Dispose();
                 _gpuCounters.Clear();
-
-                // 1. SMART DEFAULT DISCOVERY (and 'All' mode fallback for Temp)
-                if (selectedName == "Default" || selectedName == "All")
-                {
-                    // For 'All', we still want a valid temp source
-                    var nvidiaGpus = GetNvidiaGpus();
-                    if (nvidiaGpus.Count > 0)
-                    {
-                        if (selectedName == "Default") selectedName = nvidiaGpus[0];
-                        _isNvidiaSelected = true;
-                        _nvidiaGlobalIndex = 0;
-                    }
-                    else 
-                    {
-                        var allGpus = GetAvailableGpus();
-                        var discrete = allGpus.FirstOrDefault(n => n.Contains("AMD", StringComparison.OrdinalIgnoreCase) || 
-                                                                  n.Contains("Arc", StringComparison.OrdinalIgnoreCase) || 
-                                                                  n.Contains("Radeon", StringComparison.OrdinalIgnoreCase));
-                        if (discrete != null && selectedName == "Default")
-                        {
-                            selectedName = discrete;
-                        }
-                    }
-                }
-
-                // 2. SPECIFIC GPU LUID MAPPING (Matches real names OR discovered name)
-                if (selectedName != "All" && selectedName != "Default")
-                {
-                    _isNvidiaSelected = selectedName.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase);
-
-                    // Map selected name to LUID using memory heuristics (Dedicated vs Shared)
-                    try
-                    {
-                        string? dedicatedLuidCandidate = null;
-                        string? sharedLuidCandidate = null;
-                        long maxDedicated = -1;
-                        long maxShared = -1;
-
-                        using (var searcher = new ManagementObjectSearcher(@"root\CIMV2", "SELECT Name, DedicatedUsage, SharedUsage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory"))
-                        using (var results = searcher.Get())
-                        {
-                            foreach (ManagementObject obj in results)
-                            {
-                                try 
-                                {
-                                    string name = (obj["Name"]?.ToString() ?? "").ToLowerInvariant();
-                                    long dedicated = Convert.ToInt64(obj["DedicatedUsage"] ?? 0);
-                                    long shared = Convert.ToInt64(obj["SharedUsage"] ?? 0);
-
-                                    if (name.Contains("luid_"))
-                                    {
-                                        var parts = name.Split('_');
-                                        int lIdx = Array.IndexOf(parts, "luid");
-                                        if (lIdx >= 0 && lIdx + 2 < parts.Length)
-                                        {
-                                            string luid = parts[lIdx + 1] + "_" + parts[lIdx + 2];
-                                            
-                                            // Dedicated GPUs (NVIDIA/AMD) have discrete memory
-                                            if (dedicated > 0)
-                                            {
-                                                if (dedicated > maxDedicated) { maxDedicated = dedicated; dedicatedLuidCandidate = luid; }
-                                            }
-                                            else // Integrated GPUs (Intel) usually rely on Shared memory
-                                            {
-                                                if (shared > maxShared) { maxShared = shared; sharedLuidCandidate = luid; }
-                                            }
-                                        }
-                                    }
-                                }
-                                finally { obj.Dispose(); }
-                            }
-                        }
-
-                        // NVIDIA and Arc are discrete; AMD/Radeon/Intel UHD/Iris may be APU (zero dedicated VRAM)
-                        bool isDedicatedSelection = _isNvidiaSelected ||
-                                                    selectedName.Contains("Arc", StringComparison.OrdinalIgnoreCase) ||
-                                                    (selectedName.Contains("AMD", StringComparison.OrdinalIgnoreCase) ||
-                                                    selectedName.Contains("Radeon", StringComparison.OrdinalIgnoreCase)) &&
-                                                    dedicatedLuidCandidate != null;
-                                                    
-                        _selectedGpuLuid = isDedicatedSelection ? dedicatedLuidCandidate : (sharedLuidCandidate ?? dedicatedLuidCandidate);
-                    }
-                    catch { }
-                }
-
-                // Initial update of counters
-                UpdateGpuCounters();
-                
-                StartSmiReader();
                 _adlService?.Dispose();
-                _adlService = new AmdAdlService(selectedName);
+                _adlService = null;
+                StopSmiReader();
+
+                var nvidia = GetNvidiaGpus();
+                bool automatic = selectedName is "Default" or "All";
+                if (automatic)
+                {
+                    var preferredNvidia = nvidia.FirstOrDefault(gpu => gpu.Index == _config.Config.GpuIndex);
+                    if (preferredNvidia.Name != null)
+                        _selectedGpu = adapters.FirstOrDefault(adapter =>
+                            string.Equals(adapter.Name, preferredNvidia.Name, StringComparison.OrdinalIgnoreCase));
+                    _selectedGpu ??= adapters.FirstOrDefault(adapter => adapter.VendorId == DxgiAdapters.NvidiaVendorId)
+                        ?? adapters.FirstOrDefault();
+                }
+                else
+                {
+                    var matches = adapters.Where(adapter =>
+                        string.Equals(adapter.Name, selectedName, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+                    if (matches.Length == 1) _selectedGpu = matches[0];
+                }
+
+                if (_selectedGpu is { } gpu)
+                {
+                    if (selectedName != "All") _selectedGpuLuid = gpu.CounterLuid;
+                    _isNvidiaSelected = gpu.VendorId == DxgiAdapters.NvidiaVendorId;
+                    if (_isNvidiaSelected)
+                    {
+                        var matchingNvidia = nvidia.Where(device =>
+                            string.Equals(device.Name, gpu.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
+                        if (matchingNvidia.Length == 1) _nvidiaGlobalIndex = matchingNvidia[0].Index;
+                    }
+                    else if (gpu.VendorId == DxgiAdapters.AmdVendorId)
+                    {
+                        _adlService = new AmdAdlService(gpu.Name);
+                    }
+                }
+
+                if (_config.Config.ShowGpu) UpdateGpuCounters();
+                StartSmiReader();
             }
             catch { }
         }
@@ -301,28 +287,28 @@ namespace Kil0bitSystemMonitor.Services
             {
                 foreach (var set in _diskCounters.Values) set.Dispose();
                 _diskCounters.Clear();
+                if (!_config.Config.ShowDisk && !_config.Config.ShowDiskSpeed) return;
 
                 string selected = _config.Config.SelectedDisks ?? "Default";
-                var diskNames = selected.Split(';', StringSplitOptions.RemoveEmptyEntries);
-
-                if (selected == "All" || selected == "Default") 
-                {
-                    var all = GetAvailableDisks().Where(d => d != "_Total").ToArray();
-                    if (selected == "Default") diskNames = all.Take(1).ToArray();
-                    else diskNames = all;
-                }
-                else if (selected == "None")
-                {
-                    diskNames = Array.Empty<string>();
-                }
+                if (selected == "None") return;
+                var selectedKeys = selected.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                var diskNames = GetAvailableDisks();
+                if (selected == "Default") diskNames = diskNames.Take(1).ToList();
 
                 foreach (var disk in diskNames)
                 {
+                    var letters = GetDiskDriveLetters(disk);
+                    bool selectWholeDisk = selected is "All" or "Default" || selectedKeys.Contains(disk, StringComparer.OrdinalIgnoreCase);
+                    var selectedLetters = selectWholeDisk ? letters :
+                        letters.Where(letter => selectedKeys.Contains(letter, StringComparer.OrdinalIgnoreCase)).ToArray();
+                    if (!selectWholeDisk && selectedLetters.Length == 0) continue;
+
                     try {
                         var set = new DiskCounterSet {
-                            Usage = new PerformanceCounter("PhysicalDisk", "% Disk Time", disk),
-                            Read = new PerformanceCounter("PhysicalDisk", "Disk Read Bytes/sec", disk),
-                            Write = new PerformanceCounter("PhysicalDisk", "Disk Write Bytes/sec", disk)
+                            DriveLetters = selectedLetters,
+                            Usage = _config.Config.ShowDiskSpeed
+                                ? new PerformanceCounter("PhysicalDisk", "% Disk Time", disk)
+                                : null
                         };
                         _diskCounters[disk] = set;
                     } catch { }
@@ -335,6 +321,7 @@ namespace Kil0bitSystemMonitor.Services
 
         private void UpdateGpuCounters()
         {
+            if (_selectedGpuLuid == null && _config.Config.GpuAdapter is not ("Default" or "All")) return;
             try
             {
                 bool isEmpty = _gpuCounters.Count == 0;
@@ -381,9 +368,9 @@ namespace Kil0bitSystemMonitor.Services
             return System.IO.File.Exists(driverPath) ? driverPath : null;
         }
 
-        private System.Collections.Generic.List<string> GetNvidiaGpus()
+        private System.Collections.Generic.List<(int Index, string Name)> GetNvidiaGpus()
         {
-            var list = new System.Collections.Generic.List<string>();
+            var list = new System.Collections.Generic.List<(int Index, string Name)>();
             string? smiPath = FindNvidiaSmi();
             if (smiPath == null) return list;
 
@@ -392,32 +379,44 @@ namespace Kil0bitSystemMonitor.Services
                 using (var process = new Process())
                 {
                     process.StartInfo.FileName = smiPath;
-                    process.StartInfo.Arguments = "--query-gpu=name --format=csv,noheader";
+                    process.StartInfo.Arguments = "--query-gpu=index,name --format=csv,noheader";
                     process.StartInfo.UseShellExecute = false;
                     process.StartInfo.RedirectStandardOutput = true;
                     process.StartInfo.CreateNoWindow = true;
-                    process.Start();
-                    string output = process.StandardOutput.ReadToEnd();
-                    process.WaitForExit(1000);
-                    foreach (var line in output.Split('\n')) 
-                        if (!string.IsNullOrWhiteSpace(line)) list.Add(line.Trim());
+                    string output = ReadNvidiaOutput(process);
+                    foreach (var line in output.Split('\n'))
+                    {
+                        var fields = line.Split(',', 2, StringSplitOptions.TrimEntries);
+                        if (fields.Length == 2 && int.TryParse(fields[0], out int index))
+                            list.Add((index, fields[1]));
+                    }
                 }
             }
             catch { }
             return list;
         }
 
-        private void InitializeNetwork()
+        private static string ReadNvidiaOutput(Process process)
         {
-            var stats = GetNetworkStats();
-            _lastNetUp = stats.up;
-            _lastNetDown = stats.down;
+            process.Start();
+            using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(1));
+            var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
+            try
+            {
+                process.WaitForExitAsync(timeout.Token).GetAwaiter().GetResult();
+                return output.GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+            {
+                try { process.Kill(); }
+                catch (InvalidOperationException) { }
+                return "";
+            }
         }
 
-        private (long up, long down) GetNetworkStats()
+        private (long up, long down) GetNetworkStats(string filter)
         {
             long up = 0, down = 0;
-            string filter = _config?.Config?.NetworkAdapter ?? "Default";
 
             // Cache network interfaces for 30 seconds to avoid high CPU usage from enumeration
             if (_cachedNetworkInterfaces == null || (DateTime.Now - _lastNetworkRefresh).TotalSeconds > 30)
@@ -468,178 +467,199 @@ namespace Kil0bitSystemMonitor.Services
             }
 
             // GPU
-            float gpuUsage = 0;
-            if (_isNvidiaSelected)
+            if (_isNvidiaSelected && (_config.Config.ShowGpu || _config.Config.ShowTemp))
             {
-                // NVIDIA usage through smi is MUCH more reliable
-                gpuUsage = GetNvidiaUsage();
+                if (_nvidiaGlobalIndex >= 0 && GetFreshNvidiaSample() == null &&
+                    Stopwatch.GetElapsedTime(_lastSmiStart) >= SmiRecoveryInterval)
+                    StartSmiReader();
             }
-            
-            if (gpuUsage == 0)
-            {
-                if (_adlService != null && _adlService.IsAvailable) // AMD method
-                {
-                    float adlUsage = _adlService.GetGpuUsage();
-                    if (adlUsage >= 0) gpuUsage = adlUsage;
-                }
-                else
-                {
-                    UpdateGpuCounters(); // fallback PerfomanceCounter
-                    var deadCounters = new System.Collections.Generic.List<string>();
-                    foreach (var kvp in _gpuCounters)
-                    {
-                        try { gpuUsage += kvp.Value.NextValue(); }
-                        catch { deadCounters.Add(kvp.Key); }
-                    }
-                    foreach (var k in deadCounters) { _gpuCounters[k].Dispose(); _gpuCounters.Remove(k); }
-                    gpuUsage = Math.Min(gpuUsage, 100f);
-                }
-            }
-            metrics.GpuUsage = gpuUsage;
+
+            if (_config.Config.ShowGpu) metrics.GpuUsage = ReadGpuUsage();
             if (_config.Config.ShowGpuMemory)
                 (metrics.GpuMemoryUsedGb, metrics.GpuVramLow) = ReadGpuMemoryUsage();
 
-            // Network
-            var now = DateTime.Now;
-            var netStats = GetNetworkStats();
-            double seconds = (now - _lastNetTime).TotalSeconds;
-            if (seconds > 0)
+            UpdateNetworkMetrics(metrics);
+
+            ReadDiskMetrics(metrics);
+            if (_config.Config.ShowTemp) metrics.GpuTemperature = GetGpuTemperature();
+
+            if (!IsDisposing) MetricsUpdated?.Invoke(metrics);
+        }
+
+        private float ReadGpuUsage()
+        {
+            float gpuUsage = _isNvidiaSelected ? GetFreshNvidiaSample()?.Usage ?? -1 : -1;
+            if (gpuUsage < 0 && !_isNvidiaSelected && _adlService?.IsAvailable == true)
             {
-                // Clamp to 0 — counter resets (adapter reconnect, 30s cache refresh) produce
-                // negative deltas that must not be displayed as negative speeds.
-                metrics.NetUpKbps   = Math.Max(0f, (float)((netStats.up   - _lastNetUp)   / 1024.0 / seconds));
-                metrics.NetDownKbps = Math.Max(0f, (float)((netStats.down - _lastNetDown) / 1024.0 / seconds));
-                
-                metrics.NetUpText = FormatNet(metrics.NetUpKbps);
-                metrics.NetDownText = FormatNet(metrics.NetDownKbps);
+                gpuUsage = _adlService.GetGpuUsage();
             }
 
-            // Disks (Multi-monitor support)
-            metrics.Disks.Clear();
+            if (gpuUsage < 0 || !float.IsFinite(gpuUsage))
+            {
+                gpuUsage = 0;
+                UpdateGpuCounters();
+                var deadCounters = new System.Collections.Generic.List<string>();
+                foreach (var kvp in _gpuCounters)
+                {
+                    try { gpuUsage += kvp.Value.NextValue(); }
+                    catch { deadCounters.Add(kvp.Key); }
+                }
+                foreach (var k in deadCounters) { _gpuCounters[k].Dispose(); _gpuCounters.Remove(k); }
+            }
+            return Math.Clamp(gpuUsage, 0, 100);
+        }
+
+        private void ReadDiskMetrics(SystemMetrics metrics)
+        {
             float maxActivity = 0;
             long totalSpaceSize = 0, totalFreeSpace = 0;
 
             foreach (var entry in _diskCounters)
             {
-                try {
-                    float activity = entry.Value.Usage.NextValue();
-                    
-                    float spacePct = 0;
-                    try {
-                        string instanceName = entry.Key; // e.g. "0 C:"
-                        int colonIdx = instanceName.IndexOf(':');
-                        if (colonIdx > 0)
+                var disk = new DiskMetric { Name = entry.Key, ActivityPercent = float.NaN };
+                try
+                {
+                    float activity = entry.Value.Usage?.NextValue() ?? float.NaN;
+                    disk.ActivityPercent = Math.Min(100f, activity);
+                    if (float.IsFinite(activity)) maxActivity = Math.Max(maxActivity, activity);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+                {
+                    Debug.WriteLine($"Disk activity unavailable for {entry.Key}: {ex.Message}");
+                }
+
+                foreach (string mount in _config.Config.ShowDisk ? entry.Value.DriveLetters : Array.Empty<string>())
+                {
+                    float? freePercent = null;
+                    try
+                    {
+                        var drive = new System.IO.DriveInfo(mount);
+                        if (drive.IsReady)
                         {
-                            string driveLetter = instanceName.Substring(colonIdx - 1, 1);
-                            var drive = new System.IO.DriveInfo(driveLetter);
-                            if (drive.IsReady) {
-                                spacePct = (1.0f - (float)drive.TotalFreeSpace / drive.TotalSize) * 100f;
-                                totalSpaceSize += drive.TotalSize;
-                                totalFreeSpace += drive.TotalFreeSpace;
+                            long size = drive.TotalSize;
+                            if (size > 0)
+                            {
+                                long free = drive.TotalFreeSpace;
+                                freePercent = (float)(100.0 * free / size);
+                                totalSpaceSize += size;
+                                totalFreeSpace += free;
                             }
                         }
-                    } catch { }
+                    }
+                    catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+                    {
+                        Debug.WriteLine($"Free space unavailable for {mount}: {ex.Message}");
+                    }
 
-                    metrics.Disks.Add(new DiskMetric {
-                        Name = entry.Key,
-                        SpacePercent = spacePct,
-                        ActivityPercent = Math.Min(100f, activity)
-                    });
+                    disk.Volumes.Add((mount.ToUpperInvariant(), freePercent));
+                }
 
-                    maxActivity = Math.Max(maxActivity, activity);
-                } catch { }
+                metrics.Disks.Add(disk);
             }
 
             metrics.DiskPercent = totalSpaceSize > 0 ? (1.0f - (float)totalFreeSpace / totalSpaceSize) * 100f : 0;
             metrics.DiskUsage = Math.Min(100f, maxActivity);
 
-            // Temperature
-            metrics.GpuTemperature = GetGpuTemperature();
-
-            _lastNetUp = netStats.up;
-            _lastNetDown = netStats.down;
-            _lastNetTime = now;
-
-            MetricsUpdated?.Invoke(metrics);
         }
 
 
 
+        private void UpdateNetworkMetrics(SystemMetrics metrics)
+        {
+            var now = DateTime.Now;
+            string networkAdapter = _config.Config.NetworkAdapter ?? "Default";
+            var netStats = GetNetworkStats(networkAdapter);
+            double seconds = (now - _lastNetTime).TotalSeconds;
+            if (seconds > 0 && string.Equals(networkAdapter, _lastNetworkAdapter, StringComparison.OrdinalIgnoreCase))
+            {
+                // Clamp to 0 — counter resets (adapter reconnect, 30s cache refresh) produce
+                // negative deltas that must not be displayed as negative speeds.
+                metrics.NetUpKbps   = Math.Max(0f, (float)((netStats.up   - _lastNetUp)   / 1024.0 / seconds));
+                metrics.NetDownKbps = Math.Max(0f, (float)((netStats.down - _lastNetDown) / 1024.0 / seconds));
+                metrics.NetUpText = FormatNet(metrics.NetUpKbps);
+                metrics.NetDownText = FormatNet(metrics.NetDownKbps);
+            }
+
+            _lastNetUp = netStats.up;
+            _lastNetDown = netStats.down;
+            _lastNetTime = now;
+            _lastNetworkAdapter = networkAdapter;
+        }
+
         private void Config_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(_config.Config.GpuAdapter))
-            {
-                InitializeGpu();
-            }
-            if (e.PropertyName == nameof(_config.Config.SelectedDisks))
-            {
-                InitializeDisk();
-            }
-            if (e.PropertyName == nameof(_config.Config.UpdateInterval))
-            {
-                if (_timer != null) _timer.Interval = _config.Config.UpdateInterval;
-            }
-            if (e.PropertyName == nameof(_config.Config.GpuIndex))
-            {
-                InitializeGpu();
-            }
+            if (e.PropertyName is nameof(_config.Config.GpuAdapter) or nameof(_config.Config.GpuIndex)
+                or nameof(_config.Config.ShowGpu) or nameof(_config.Config.ShowTemp))
+                System.Threading.Interlocked.Exchange(ref _gpuRefreshPending, 1);
+            if (e.PropertyName is nameof(_config.Config.SelectedDisks) or nameof(_config.Config.ShowDisk)
+                or nameof(_config.Config.ShowDiskSpeed))
+                System.Threading.Interlocked.Exchange(ref _diskRefreshPending, 1);
         }
 
         private void StartSmiReader()
         {
             StopSmiReader();
-            if (!_isNvidiaSelected) return;
+            if (!_isNvidiaSelected || _nvidiaGlobalIndex < 0 || IsDisposing ||
+                (!_config.Config.ShowGpu && !_config.Config.ShowTemp)) return;
+            _lastSmiStart = Stopwatch.GetTimestamp();
 
             try
             {
                 string? smiPath = FindNvidiaSmi();
                 if (smiPath == null) return;
 
-                int index = _config.Config.GpuIndex;
+                int index = _nvidiaGlobalIndex;
 
-                _smiProcess = new Process();
-                _smiProcess.StartInfo.FileName = smiPath;
+                var process = new Process();
+                process.StartInfo.FileName = smiPath;
                 string idArg = $" --id={index}";
                 
                 // Use -l 1 to loop every second and keep the process alive
-                _smiProcess.StartInfo.Arguments = $"--query-gpu=utilization.gpu,temperature.gpu --format=csv,noheader,nounits{idArg} -l 1";
-                _smiProcess.StartInfo.UseShellExecute = false;
-                _smiProcess.StartInfo.RedirectStandardOutput = true;
-                _smiProcess.StartInfo.CreateNoWindow = true;
+                process.StartInfo.Arguments = $"--query-gpu=utilization.gpu,temperature.gpu --format=csv,noheader,nounits{idArg} -l 1";
+                process.StartInfo.UseShellExecute = false;
+                process.StartInfo.RedirectStandardOutput = true;
+                process.StartInfo.CreateNoWindow = true;
 
-                _smiProcess.OutputDataReceived += (sender, args) =>
+                process.OutputDataReceived += (sender, args) =>
                 {
                     if (!string.IsNullOrWhiteSpace(args.Data))
                     {
                         var parts = args.Data.Split(',');
-                        if (parts.Length >= 1 && float.TryParse(parts[0].Trim(), out float u)) _nvidiaUsageValue = u;
-                        if (parts.Length >= 2 && float.TryParse(parts[1].Trim(), out float t)) _nvidiaTempValue = t;
+                        var culture = System.Globalization.CultureInfo.InvariantCulture;
+                        const System.Globalization.NumberStyles styles = System.Globalization.NumberStyles.Float;
+                        float usage = parts.Length > 0 && float.TryParse(parts[0], styles, culture, out float u) && float.IsFinite(u) ? u : -1;
+                        float temperature = parts.Length > 1 && float.TryParse(parts[1], styles, culture, out float t) && float.IsFinite(t) ? t : -1;
+                        if ((usage >= 0 || temperature > 0) && ReferenceEquals(process, _smiProcess))
+                            _nvidiaSample = new NvidiaSample(process, usage, temperature, Stopwatch.GetTimestamp());
                     }
                 };
 
-                _smiProcess.Start();
-                _smiProcess.BeginOutputReadLine();
+                try { process.Start(); }
+                catch { process.Dispose(); throw; }
+                System.Threading.Interlocked.Exchange(ref _smiProcess, process);
+                if (IsDisposing) StopSmiReader();
+                else process.BeginOutputReadLine();
             }
-            catch { }
+            catch { StopSmiReader(); }
         }
 
         private void StopSmiReader()
         {
+            Process? process = System.Threading.Interlocked.Exchange(ref _smiProcess, null);
+            _nvidiaSample = null;
             try
             {
-                if (_smiProcess != null && !_smiProcess.HasExited)
-                {
-                    _smiProcess.Kill();
-                }
-                _smiProcess?.Dispose();
-                _smiProcess = null;
+                if (process != null && !process.HasExited) process.Kill();
             }
             catch { }
+            finally { process?.Dispose(); }
         }
 
-        private float GetNvidiaUsage()
+        private NvidiaSample? GetFreshNvidiaSample()
         {
-            return _nvidiaUsageValue;
+            var sample = _nvidiaSample;
+            return sample != null && ReferenceEquals(sample.Process, _smiProcess) &&
+                Stopwatch.GetElapsedTime(sample.Timestamp) < SmiRecoveryInterval ? sample : null;
         }
 
         private string FormatNet(float kbps)
@@ -815,236 +835,78 @@ namespace Kil0bitSystemMonitor.Services
 
         private float GetGpuTemperature()
         {
-            try
+            if ((DateTime.Now - _lastGpuTempTime).TotalSeconds < 2) return _lastGpuTemp;
+
+            float temperature = GetFreshNvidiaSample()?.Temperature ?? -1;
+            if (temperature <= 0 && _selectedGpu is { } gpu)
+                temperature = ReadAdapterTemperature(gpu);
+
+            if (temperature <= 0 && _nvidiaGlobalIndex >= 0 && FindNvidiaSmi() is string smiPath)
             {
-                // Cache the result for 2 seconds
-                if ((DateTime.Now - _lastGpuTempTime).TotalSeconds < 2) return _lastGpuTemp;
-                
-                // Method 0: Cached SMI (Ultra-fast, uses already running process)
-                if (_isNvidiaSelected && _nvidiaTempValue > 0)
-                {
-                    _lastGpuTemp = _nvidiaTempValue;
-                    _lastGpuTempTime = DateTime.Now;
-                    return _nvidiaTempValue;
-                }
-
-                float temp = -1;
-
-                // Method 0.5: D3DKMT (Universal, Non-Admin, Works for AMD/NVIDIA/Intel)
-                if (_selectedGpuLuid != null && _selectedGpuLuid.Contains("_"))
-                {
-                    try
-                    {
-                        var parts = _selectedGpuLuid.Split('_');
-                        string lowStr = parts[0].Replace("0x", "");
-                        string highStr = parts[1].Replace("0x", "");
-                        
-                        var openLuid = new D3DKMT_OPENADAPTERFROMLUID();
-                        openLuid.AdapterLuid.LowPart = uint.Parse(lowStr, System.Globalization.NumberStyles.HexNumber);
-                        openLuid.AdapterLuid.HighPart = int.Parse(highStr, System.Globalization.NumberStyles.HexNumber);
-
-                        int openResult = D3DKMTOpenAdapterFromLuid(ref openLuid);
-                        if (openResult == 0)
-                        {
-                            var perfData = new D3DKMT_ADAPTER_PERFDATA();
-                            int structSize = Marshal.SizeOf(perfData);
-                            IntPtr pPerfData = Marshal.AllocHGlobal(structSize);
-                            Marshal.StructureToPtr(perfData, pPerfData, false);
-
-                            var queryInfo = new D3DKMT_QUERYADAPTERINFO();
-                            queryInfo.hAdapter = openLuid.hAdapter;
-                            queryInfo.Type = KMTQUERYADAPTERINFOTYPE.KMTQAITYPE_ADAPTERPERFDATA;
-                            queryInfo.pPrivateDriverData = pPerfData;
-                            queryInfo.PrivateDriverDataSize = (uint)structSize;
-
-                            if (D3DKMTQueryAdapterInfo(ref queryInfo) == 0)
-                            {
-                                var resultData = Marshal.PtrToStructure<D3DKMT_ADAPTER_PERFDATA>(pPerfData);
-                                if (resultData.Temperature > 0)
-                                    temp = resultData.Temperature / 10f; // It's in deci-Celsius
-                            }
-
-                            Marshal.FreeHGlobal(pPerfData);
-                            var closeAdapter = new D3DKMT_CLOSEADAPTER { hAdapter = openLuid.hAdapter };
-                            D3DKMTCloseAdapter(ref closeAdapter);
-                        }
-                    }
-                    catch { }
-                }
-
-                if (temp > 0)
-                {
-                    _lastGpuTemp = temp;
-                    _lastGpuTempTime = DateTime.Now;
-                    return temp;
-                }
-
-                // Method 1: nvidia-smi (Reliable fallback for NVIDIA)
-                if (_isNvidiaSelected && FindNvidiaSmi() is string smiPath)
-                {
-                    try
-                    {
-                        using (var process = new Process())
-                        {
-                            process.StartInfo.FileName = smiPath;
-                            string idArg = _nvidiaGlobalIndex >= 0 ? $" --id={_nvidiaGlobalIndex}" : "";
-                            process.StartInfo.Arguments = $"--query-gpu=temperature.gpu --format=csv,noheader,nounits{idArg}";
-                            process.StartInfo.UseShellExecute = false;
-                            process.StartInfo.RedirectStandardOutput = true;
-                            process.StartInfo.CreateNoWindow = true;
-                            process.Start();
-                            string output = process.StandardOutput.ReadToEnd();
-                            process.WaitForExit(1000);
-                            if (float.TryParse(output.Trim(), out float val))
-                            {
-                                temp = val;
-                            }
-                        }
-                    }
-                    catch { }
-                }
-
-                if (temp > 0) 
-                {
-                    _lastGpuTemp = temp;
-                    _lastGpuTempTime = DateTime.Now;
-                    return temp;
-                }
-
-                // Method 2: Performance Counters (Available on some modern Windows versions/drivers)
                 try
                 {
-                    using (var searcher = new ManagementObjectSearcher(@"root\CIMV2", "SELECT * FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory"))
-                    using (var results = searcher.Get())
+                    using var process = new Process
                     {
-                        foreach (ManagementObject obj in results)
+                        StartInfo = new ProcessStartInfo(smiPath,
+                            $"--query-gpu=temperature.gpu --format=csv,noheader,nounits --id={_nvidiaGlobalIndex}")
                         {
-                            try 
-                            {
-                                // Match by LUID if we have it
-                                if (_selectedGpuLuid != null)
-                                {
-                                    string name = obj["Name"]?.ToString() ?? "";
-                                    if (!name.Contains(_selectedGpuLuid)) continue;
-                                }
-
-                                if (obj["Temperature"] != null) temp = Convert.ToSingle(obj["Temperature"]);
-                            }
-                            finally { obj.Dispose(); }
+                            UseShellExecute = false,
+                            RedirectStandardOutput = true,
+                            CreateNoWindow = true
                         }
-                    }
-                }
-                catch { }
-
-                if (temp > 0) 
-                {
-                    _lastGpuTemp = temp;
-                    _lastGpuTempTime = DateTime.Now;
-                    return temp;
-                }
-
-                // Method 2.1: AMD Specific (Standard CIMV2)
-                try
-                {
-                    using (var searcher = new ManagementObjectSearcher(@"root\cimv2", "SELECT * FROM Win32_PerfFormattedData_AmdVghPerfCounters_AmdVghPerformanceCounters"))
-                    using (var results = searcher.Get())
+                    };
+                    if (float.TryParse(ReadNvidiaOutput(process).Trim(), System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out float nvidiaTemperature))
                     {
-                        foreach (ManagementObject obj in results)
-                        {
-                            try { if (obj["Temperature"] != null) temp = Convert.ToSingle(obj["Temperature"]); }
-                            finally { obj.Dispose(); }
-                            if (temp > 0) break;
-                        }
+                        temperature = nvidiaTemperature;
                     }
                 }
-                catch { }
-
-                if (temp > 0) 
+                catch (Exception ex)
                 {
-                    _lastGpuTemp = temp;
-                    _lastGpuTempTime = DateTime.Now;
-                    return temp;
+                    Debug.WriteLine($"NVIDIA temperature unavailable: {ex.Message}");
                 }
-
-                // Method 2.5: ADL — AMD APU iGPU die temp, no kernel driver needed
-                if (_adlService != null && _adlService.IsAvailable)
-                {
-                    float val = _adlService.GetGpuTemperature();
-                    if (val > 0)
-                    {
-                        _lastGpuTemp = val;
-                        _lastGpuTempTime = DateTime.Now;
-                        return val;
-                    }
-                }
-
-                // Method 3: ACPI Thermal Zone
-                try
-                {
-                    using (var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"))
-                    using (var results = searcher.Get())
-                    {
-                        foreach (ManagementObject obj in results)
-                        {
-                            try 
-                            {
-                                float k = Convert.ToSingle(obj["CurrentTemperature"]);
-                                float c = (k - 2732f) / 10f; // Tenths of Kelvin to Celsius
-                                if (c > 10 && c < 120) { temp = c; break; }
-                            }
-                            finally { obj.Dispose(); }
-                        }
-                    }
-                }
-                catch { }
-
-                if (temp > 0) 
-                {
-                    _lastGpuTemp = temp;
-                    _lastGpuTempTime = DateTime.Now;
-                    return temp;
-                }
-
-                // Method 4: NVIDIA WMI
-                if (_isNvidiaSelected)
-                {
-                    try
-                    {
-                        using (var searcher = new ManagementObjectSearcher(@"root\cimv2\NV", "SELECT * FROM NV_GPU"))
-                        using (var results = searcher.Get())
-                        {
-                            foreach (ManagementObject obj in results)
-                            {
-                                try 
-                                {
-                                    if (obj["GpuCoreTemp"] != null) temp = Convert.ToSingle(obj["GpuCoreTemp"]);
-                                }
-                                finally { obj.Dispose(); }
-                            }
-                        }
-                    }
-                    catch { }
-                }
-
-                if (temp > -1) 
-                {
-                    _lastGpuTemp = temp;
-                    _lastGpuTempTime = DateTime.Now;
-                    return temp;
-                }
-
-                _lastGpuTemp = -1;
-                _lastGpuTempTime = DateTime.Now;
-
-                return -1;
             }
-            catch (Exception)
-            {
-                // Silently fail
-            }
-            return 0;
+
+            if (temperature <= 0 && _adlService?.IsAvailable == true)
+                temperature = _adlService.GetGpuTemperature();
+
+            _lastGpuTemp = float.IsFinite(temperature) && temperature > 0 ? temperature : -1;
+            _lastGpuTempTime = DateTime.Now;
+            return _lastGpuTemp;
         }
 
+        private static float ReadAdapterTemperature(DxgiAdapters.Adapter gpu)
+        {
+            var adapter = new D3DKMT_OPENADAPTERFROMLUID
+            {
+                AdapterLuid = new LUID { LowPart = gpu.LuidLow, HighPart = gpu.LuidHigh }
+            };
+            if (D3DKMTOpenAdapterFromLuid(ref adapter) != 0) return -1;
+
+            IntPtr buffer = IntPtr.Zero;
+            try
+            {
+                int size = Marshal.SizeOf<D3DKMT_ADAPTER_PERFDATA>();
+                buffer = Marshal.AllocHGlobal(size);
+                Marshal.StructureToPtr(new D3DKMT_ADAPTER_PERFDATA(), buffer, false);
+                var query = new D3DKMT_QUERYADAPTERINFO
+                {
+                    hAdapter = adapter.hAdapter,
+                    Type = KMTQUERYADAPTERINFOTYPE.KMTQAITYPE_ADAPTERPERFDATA,
+                    pPrivateDriverData = buffer,
+                    PrivateDriverDataSize = (uint)size
+                };
+
+                if (D3DKMTQueryAdapterInfo(ref query) != 0) return -1;
+                return Marshal.PtrToStructure<D3DKMT_ADAPTER_PERFDATA>(buffer).Temperature / 10f;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+                var close = new D3DKMT_CLOSEADAPTER { hAdapter = adapter.hAdapter };
+                D3DKMTCloseAdapter(ref close);
+            }
+        }
 
         // --- D3DKMT P/Invokes for Temperature ---
         [StructLayout(LayoutKind.Sequential)]
@@ -1070,7 +932,7 @@ namespace Kil0bitSystemMonitor.Services
         private enum KMTQUERYADAPTERINFOTYPE
         {
             KMTQAITYPE_GETSEGMENTSIZE = 3,
-            KMTQAITYPE_ADAPTERPERFDATA = 35
+            KMTQAITYPE_ADAPTERPERFDATA = 62
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -1093,19 +955,16 @@ namespace Kil0bitSystemMonitor.Services
         [StructLayout(LayoutKind.Sequential)]
         private struct D3DKMT_ADAPTER_PERFDATA
         {
-            public uint ThermalThrottling;
-            public ulong CurrentFrequency;
-            public ulong MaxFrequency;
-            public ulong MaxFrequencyOC;
+            public uint PhysicalAdapterIndex;
             public ulong MemoryFrequency;
-            public ulong MemoryFrequencyOC;
-            public uint FanSpeed;
-            public uint Temperature; // Deci-Celsius
-            public uint Voltage;
-            public uint MemoryUsage;
-            public uint MaxMemoryUsage;
-            public ulong CoreClock;
-            public ulong MemoryClock;
+            public ulong MaxMemoryFrequency;
+            public ulong MaxMemoryFrequencyOC;
+            public ulong MemoryBandwidth;
+            public ulong PcieBandwidth;
+            public uint FanRpm;
+            public uint Power;
+            public uint Temperature;
+            public byte PowerStateOverride;
         }
 
         [DllImport("gdi32.dll")]
@@ -1119,6 +978,26 @@ namespace Kil0bitSystemMonitor.Services
 
         public void Dispose()
         {
+            if (System.Threading.Interlocked.Exchange(ref _disposeRequested, 1) != 0) return;
+            _config.Config.PropertyChanged -= Config_PropertyChanged;
+            StopSmiReader();
+
+            if (System.Threading.Monitor.TryEnter(_samplingLock))
+            {
+                try { DisposeTelemetry(); }
+                finally { System.Threading.Monitor.Exit(_samplingLock); }
+            }
+            else
+            {
+                _ = System.Threading.Tasks.Task.Run(() =>
+                {
+                    lock (_samplingLock) DisposeTelemetry();
+                });
+            }
+        }
+
+        private void DisposeTelemetry()
+        {
             lock (_cpuSensorLock)
             {
                 _cpuSensorsDisposed = true;
@@ -1127,8 +1006,6 @@ namespace Kil0bitSystemMonitor.Services
 
             try
             {
-                // Unsubscribe first — prevents InitializeGpu/Disk being called on a disposed service
-                _config.Config.PropertyChanged -= Config_PropertyChanged;
                 _timer?.Stop();
                 _timer?.Dispose();
                 StopSmiReader();

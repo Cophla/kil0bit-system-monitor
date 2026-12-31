@@ -450,7 +450,6 @@ namespace Kil0bitSystemMonitor
                 int oh = (int)((_config.Config.ShowPods ? 36 : 32) * _dpiScale * (float)_config.Config.ScaleFactor);
                 int cy = tb.Top + (h - oh) / 2;
                 SetWindowPos(_hWnd, IntPtr.Zero, (int)_config.Config.X, cy, 0, 0, 0x0001 | 0x0004 | 0x0010);
-                _config.Config.Y = cy;
             }
         }
 
@@ -563,11 +562,11 @@ namespace Kil0bitSystemMonitor
             if (ownPBrush) pBrush.Dispose();
         }
 
-        private string FormatDiskSpeed(float kbps)
+        private static string FormatDiskActivity(float percent)
         {
-            if (kbps >= 1024 * 1024) return $"{(kbps / 1024f / 1024f):F1} GB/s";
-            if (kbps >= 1024f) return $"{(kbps / 1024f):F1} MB/s";
-            return $"{kbps:F0} KB/s";
+            if (!float.IsFinite(percent)) return "N/A";
+            if (percent > 0 && percent < 1) return "<1%";
+            return $"{(int)Math.Clamp(percent, 0, 100)}%";
         }
 
         private enum MetricSection { Network, Processor, Graphics, Storage }
@@ -625,25 +624,29 @@ namespace Kil0bitSystemMonitor
                 list.Add((c.ShowGpu ? Pct("GPU", "GPU", $"{(int)m.GpuUsage}%") : null,
                     c.ShowTemp ? Temp(m.GpuTemperature > 0 ? m.GpuTemperature : null) : null, MetricSection.Graphics));
 
+            MetricItem VolumeSpace((string Drive, float? FreePercent) volume) => new MetricItem
+            {
+                Label = volume.Drive,
+                Value = volume.FreePercent is float free ? $"{free:F0}% free" : "N/A",
+                Reserve = "100% free"
+            };
+
             if (c.ShowDisk || c.ShowDiskSpeed)
             {
-                if (m.Disks != null && m.Disks.Count > 0)
+                foreach (var disk in m.Disks)
                 {
-                    foreach (var d in m.Disks)
+                    int volumeCount = c.ShowDisk ? disk.Volumes.Count : 0;
+                    var activity = c.ShowDiskSpeed ? Pct("ACT", "A", FormatDiskActivity(disk.ActivityPercent)) : null;
+                    int i = 0;
+                    if (activity != null)
                     {
-                        // Clean name: "0 C: D:" -> "C"
-                        string letter = d.Name;
-                        int colonIdx = letter.IndexOf(':');
-                        if (colonIdx > 0) letter = letter.Substring(colonIdx - 1, 1);
-                        else if (letter.Length > 0) letter = letter.Substring(0, 1);
-
-                        string cdkLabel = letter.ToUpper() + "DK";
-
-                        list.Add((
-                            c.ShowDisk ? Pct(cdkLabel, letter, $"{(int)d.SpacePercent}%") : null,
-                            c.ShowDiskSpeed ? Pct("SPD", "S", $"{(int)d.ActivityPercent}%") : null,
-                            MetricSection.Storage
-                        ));
+                        list.Add((volumeCount > 0 ? VolumeSpace(disk.Volumes[i++]) : null, activity, MetricSection.Storage));
+                    }
+                    for (; i < volumeCount; i += 2)
+                    {
+                        list.Add((VolumeSpace(disk.Volumes[i]),
+                            i + 1 < volumeCount ? VolumeSpace(disk.Volumes[i + 1]) : null,
+                            MetricSection.Storage));
                     }
                 }
             }
@@ -740,7 +743,11 @@ namespace Kil0bitSystemMonitor
             }
             if (msg == WM_WINDOWPOSCHANGED) { if (_appbarRegistered) { APPBARDATA abd = new APPBARDATA { cbSize = Marshal.SizeOf(typeof(APPBARDATA)), hWnd = _hWnd }; SHAppBarMessage(ABM_WINDOWPOSCHANGED, ref abd); } return IntPtr.Zero; }
             if (msg == WM_APPBAR_CALLBACK) { if ((uint)wParam.ToInt32() == ABN_FULLSCREENAPP) { _shellFullscreen = _appbarRegistered && (lParam != IntPtr.Zero); _dispatcher.BeginInvoke(UpdateVisibility); } return IntPtr.Zero; }
-            if (msg == WM_EXITSIZEMOVE) { if (Win32Helper.GetWindowRect(hWnd, out Win32Helper.RECT r)) { _config.Config.X = r.Left; _config.Config.Y = r.Top; _config.SaveConfig(); } }
+            if (msg == WM_EXITSIZEMOVE && Win32Helper.GetWindowRect(hWnd, out Win32Helper.RECT moved))
+            {
+                _config.Config.X = moved.Left;
+                if (!_config.Config.StickToTaskbar) _config.Config.Y = moved.Top;
+            }
             if (msg == WM_SHOW_SETTINGS) { _dispatcher.BeginInvoke(() => App.OpenSettings(_viewModel, _config)); return IntPtr.Zero; }
             if (msg == WM_DPICHANGED) { _currentDpi = (uint)(wParam.ToInt32() & 0xFFFF); _dpiScale = _currentDpi / 96.0f; ClearCaches(); AlignToTaskbarCenter(); UpdateLayer(); return IntPtr.Zero; }
             if (msg == WM_DISPLAYCHANGE || msg == WM_SETTINGCHANGE) { AlignToTaskbarCenter(); UpdateLayer(); return IntPtr.Zero; }

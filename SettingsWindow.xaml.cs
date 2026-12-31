@@ -8,6 +8,7 @@ using Kil0bitSystemMonitor.ViewModels;
 using Kil0bitSystemMonitor.Services;
 using Kil0bitSystemMonitor.Helpers;
 using ModernWpf.Controls;
+using ComboBox = System.Windows.Controls.ComboBox;
 
 namespace Kil0bitSystemMonitor
 {
@@ -17,6 +18,7 @@ namespace Kil0bitSystemMonitor
         private bool _isSelected;
 
         public string Name { get => _name; set { _name = value; OnPropertyChanged(); } }
+        public string PhysicalDisk { get; init; } = "";
         public bool IsSelected { get => _isSelected; set { _isSelected = value; OnPropertyChanged(); } }
 
         public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
@@ -34,6 +36,8 @@ namespace Kil0bitSystemMonitor
         public System.Collections.ObjectModel.ObservableCollection<DiskSelectionItem> DiskItems { get; } = new();
         private System.Collections.Generic.List<string> _diskSelectionOrder = new();
         private bool _isNavigating = false;
+        private bool _loadingAdapterChoices = true;
+        private bool _resettingDiskSelections;
 
         public SettingsWindow(MainViewModel viewModel, ConfigService config)
         {
@@ -41,6 +45,9 @@ namespace Kil0bitSystemMonitor
             _config = config;
             try 
             {
+                var resources = System.Windows.Application.Current.Resources.MergedDictionaries;
+                if (!resources.OfType<XamlControlsResources>().Any())
+                    resources.Add(new XamlControlsResources());
                 this.InitializeComponent();
                 
                 // Set custom icon
@@ -68,14 +75,19 @@ namespace Kil0bitSystemMonitor
                 var disks = await System.Threading.Tasks.Task.Run(() => TelemetryService.GetAvailableDisks());
                 var adapters = await System.Threading.Tasks.Task.Run(() => TelemetryService.GetAvailableNetworkAdapters());
 
-                Dispatcher.Invoke(() => {
-                    PopulateGpuList(gpus);
-                    PopulateDiskList(disks);
-                    PopulateNetworkList(adapters);
-                    EnsureValidSelections();
-                });
+                PopulateGpuList(gpus);
+                PopulateDiskList(disks);
+                PopulateNetworkList(adapters);
+                EnsureValidSelections();
             }
             catch { }
+            finally { _loadingAdapterChoices = false; }
+        }
+
+        private void AdapterSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!_loadingAdapterChoices && sender is ComboBox combo && combo.SelectedValue is string)
+                combo.GetBindingExpression(ComboBox.SelectedValueProperty)?.UpdateSource();
         }
 
         private void PopulateNetworkList(System.Collections.Generic.List<string> adapters)
@@ -111,25 +123,37 @@ namespace Kil0bitSystemMonitor
             try
             {
                 DiskItems.Clear();
-                var selectedArray = _config.Config.SelectedDisks?.Split(';', StringSplitOptions.RemoveEmptyEntries) ?? new string[] { "All" };
-                
+                string selection = _config.Config.SelectedDisks ?? "Default";
+                var selected = selection.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                 _diskSelectionOrder.Clear();
-                if (!selectedArray.Contains("All") && !selectedArray.Contains("None"))
-                    _diskSelectionOrder.AddRange(selectedArray);
 
                 foreach (var disk in disks)
                 {
-                    if (disk == "_Total") continue;
-
-                    var item = new DiskSelectionItem { 
-                        Name = disk, 
-                        IsSelected = selectedArray.Contains(disk) || selectedArray.Contains("All")
-                    };
-                    item.PropertyChanged += (s, e) => {
-                        if (e.PropertyName == nameof(DiskSelectionItem.IsSelected)) UpdateSelectedDisks(item);
-                    };
-                    DiskItems.Add(item);
+                    var letters = TelemetryService.GetDiskDriveLetters(disk);
+                    bool selectWholeDisk = selection == "All" || (selection == "Default" && disk == disks[0]) ||
+                        selected.Contains(disk, StringComparer.OrdinalIgnoreCase);
+                    foreach (var key in letters.Length == 0 ? new[] { disk } : letters)
+                    {
+                        var item = new DiskSelectionItem
+                        {
+                            Name = key,
+                            PhysicalDisk = $"Physical disk {disk}",
+                            IsSelected = selectWholeDisk || selected.Contains(key, StringComparer.OrdinalIgnoreCase)
+                        };
+                        if (item.IsSelected) _diskSelectionOrder.Add(key);
+                        item.PropertyChanged += (s, e) =>
+                        {
+                            if (!_resettingDiskSelections && e.PropertyName == nameof(DiskSelectionItem.IsSelected))
+                                UpdateSelectedDisks(item);
+                        };
+                        DiskItems.Add(item);
+                    }
                 }
+
+                if (selection is not ("All" or "Default" or "None"))
+                    _diskSelectionOrder.AddRange(selected.Where(key =>
+                        !disks.Contains(key, StringComparer.OrdinalIgnoreCase) &&
+                        !DiskItems.Any(item => string.Equals(item.Name, key, StringComparison.OrdinalIgnoreCase))));
             }
             catch { }
         }
@@ -155,13 +179,19 @@ namespace Kil0bitSystemMonitor
             {
                 if (_config.Config.NetworkAdapter == "All") _config.Config.NetworkAdapter = "Default";
                 if (_config.Config.GpuAdapter == "All") _config.Config.GpuAdapter = "Default";
-                if (_config.Config.SelectedDisks == "Default") _config.Config.SelectedDisks = "All";
 
-                if (NetAdapterCombo.SelectedIndex == -1 && NetAdapterCombo.Items.Count > 0) NetAdapterCombo.SelectedIndex = 0;
-                if (GpuAdapterCombo.SelectedIndex == -1 && GpuAdapterCombo.Items.Count > 0) GpuAdapterCombo.SelectedIndex = 0;
+                RestoreAdapterSelection(NetAdapterCombo, _config.Config.NetworkAdapter);
+                RestoreAdapterSelection(GpuAdapterCombo, _config.Config.GpuAdapter);
 
             }
             catch { }
+        }
+
+        private static void RestoreAdapterSelection(ComboBox combo, string selectedAdapter)
+        {
+            if (!combo.Items.OfType<ComboBoxItem>().Any(item => Equals(item.Content, selectedAdapter)))
+                combo.Items.Add(new ComboBoxItem { Content = selectedAdapter });
+            combo.SetCurrentValue(ComboBox.SelectedValueProperty, selectedAdapter);
         }
 
         private void SettingsRoot_Loaded(object sender, RoutedEventArgs e)
@@ -305,6 +335,7 @@ namespace Kil0bitSystemMonitor
             c.HideOnFullscreen = true;
             c.StickToTaskbar = true;
             c.AlwaysOnTop = true;
+            c.UpdateInterval = AppConfig.DefaultUpdateInterval;
             
             c.ShowCpu = true;
             c.ShowRam = true;
@@ -320,7 +351,7 @@ namespace Kil0bitSystemMonitor
             
             c.NetworkAdapter = "Default";
             c.GpuAdapter = "Default";
-            c.SelectedDisks = "All";
+            ResetDiskSelections();
             
             c.DisplayStyle = "Text";
             c.FontFamily = "Segoe UI";
@@ -338,6 +369,25 @@ namespace Kil0bitSystemMonitor
             
             StartupService.SetStartup(false);
             _config.SaveConfig();
+        }
+
+        private void ResetDiskSelections()
+        {
+            _config.Config.SelectedDisks = "All";
+            _resettingDiskSelections = true;
+            try
+            {
+                _diskSelectionOrder.Clear();
+                foreach (var disk in DiskItems)
+                {
+                    disk.IsSelected = true;
+                    _diskSelectionOrder.Add(disk.Name);
+                }
+            }
+            finally
+            {
+                _resettingDiskSelections = false;
+            }
         }
 
         private void ColorButton_Click(object sender, RoutedEventArgs e)
