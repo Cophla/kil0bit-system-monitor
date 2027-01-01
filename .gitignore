@@ -35,6 +35,8 @@ bld/
 /Output/
 /release-output/
 /meterbar-publish/
+/publish_output/
+/publish_self_contained/
 /PawnIO_setup.exe
 [Ll]og/
 [Ll]ogs/
@@ -88,6 +90,7 @@ StyleCopReport.xml
 *.iobj
 *.pch
 *.pdb
+*.wixpdb
 *.ipdb
 *.pgc
 *.pgd
