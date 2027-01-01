@@ -10,7 +10,7 @@ MeterBar is a Windows 11 system monitor that shows live hardware readings in a s
 
 - Network upload and download speeds for the selected adapter.
 - CPU usage and the hottest available CPU core, with package temperature as a fallback.
-- GPU usage, temperature, and VRAM for the selected graphics adapter. Readings depend on hardware and driver support.
+- GPU usage and VRAM for the selected graphics adapter, plus the highest available temperature across all GPUs. Readings depend on hardware and driver support.
 - RAM usage in GB or percent and low-memory warnings.
 - Free space for each selected drive letter and activity for its physical disk.
 

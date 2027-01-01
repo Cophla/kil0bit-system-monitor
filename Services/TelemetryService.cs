@@ -30,6 +30,8 @@ namespace MeterBar.Services
         private System.Collections.Generic.Dictionary<string, PerformanceCounter> _gpuCounters = new();
         private string? _selectedGpuLuid; // Lowercase luid e.g. "0x00000000_0x0000e3aa"
         private DxgiAdapters.Adapter? _selectedGpu;
+        private System.Collections.Generic.List<DxgiAdapters.Adapter> _gpuAdapters = new();
+        private readonly System.Collections.Generic.Dictionary<DxgiAdapters.Adapter, AmdAdlService> _amdGpuServices = new();
         private int _nvidiaGlobalIndex = -1;
         private bool _isNvidiaSelected = false;
         private Process? _smiProcess;
@@ -225,7 +227,7 @@ namespace MeterBar.Services
             try 
             {
                 string selectedName = _config.Config.GpuAdapter;
-                var adapters = DxgiAdapters.Enumerate();
+                var adapters = _gpuAdapters = DxgiAdapters.Enumerate();
                 _selectedGpu = null;
                 _selectedGpuLuid = null;
                 _nvidiaGlobalIndex = -1;
@@ -234,14 +236,18 @@ namespace MeterBar.Services
 
                 foreach (var counter in _gpuCounters.Values) counter.Dispose();
                 _gpuCounters.Clear();
-                _adlService?.Dispose();
-                _adlService = null;
+                DisposeAmdGpuServices();
                 StopSmiReader();
 
-                var nvidia = GetNvidiaGpus();
-                bool automatic = selectedName is "Default" or "All";
-                if (automatic)
+                System.Collections.Generic.List<(int Index, string Name)>? nvidia = null;
+                if (selectedName == "Default")
                 {
+                    // DXGI lists the adapter driving the primary desktop display first.
+                    _selectedGpu = adapters.FirstOrDefault();
+                }
+                else if (selectedName == "All")
+                {
+                    nvidia = GetNvidiaGpus();
                     var preferredNvidia = nvidia.FirstOrDefault(gpu => gpu.Index == _config.Config.GpuIndex);
                     if (preferredNvidia.Name != null)
                         _selectedGpu = adapters.FirstOrDefault(adapter =>
@@ -262,13 +268,13 @@ namespace MeterBar.Services
                     _isNvidiaSelected = gpu.VendorId == DxgiAdapters.NvidiaVendorId;
                     if (_isNvidiaSelected)
                     {
-                        var matchingNvidia = nvidia.Where(device =>
+                        var matchingNvidia = (nvidia ?? GetNvidiaGpus()).Where(device =>
                             string.Equals(device.Name, gpu.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
                         if (matchingNvidia.Length == 1) _nvidiaGlobalIndex = matchingNvidia[0].Index;
                     }
                     else if (gpu.VendorId == DxgiAdapters.AmdVendorId)
                     {
-                        _adlService = new AmdAdlService(gpu.Name);
+                        _adlService = GetAmdGpuService(gpu);
                     }
                 }
 
@@ -599,6 +605,12 @@ namespace MeterBar.Services
                 System.Threading.Interlocked.Exchange(ref _diskRefreshPending, 1);
         }
 
+        internal void RefreshDefaultGpu()
+        {
+            if (_config.Config.GpuAdapter == "Default")
+                System.Threading.Interlocked.Exchange(ref _gpuRefreshPending, 1);
+        }
+
         private void StartSmiReader()
         {
             StopSmiReader();
@@ -817,42 +829,80 @@ namespace MeterBar.Services
         {
             if ((DateTime.Now - _lastGpuTempTime).TotalSeconds < 2) return _lastGpuTemp;
 
-            float temperature = GetFreshNvidiaSample()?.Temperature ?? -1;
-            if (temperature <= 0 && _selectedGpu is { } gpu)
-                temperature = ReadAdapterTemperature(gpu);
-
-            if (temperature <= 0 && _nvidiaGlobalIndex >= 0 && FindNvidiaSmi() is string smiPath)
+            float hottest = -1;
+            bool needsNvidiaFallback = false;
+            var nvidiaSample = GetFreshNvidiaSample();
+            foreach (var gpu in _gpuAdapters)
             {
-                try
-                {
-                    using var process = new Process
-                    {
-                        StartInfo = new ProcessStartInfo(smiPath,
-                            $"--query-gpu=temperature.gpu --format=csv,noheader,nounits --id={_nvidiaGlobalIndex}")
-                        {
-                            UseShellExecute = false,
-                            RedirectStandardOutput = true,
-                            CreateNoWindow = true
-                        }
-                    };
-                    if (float.TryParse(ReadNvidiaOutput(process).Trim(), System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.InvariantCulture, out float nvidiaTemperature))
-                    {
-                        temperature = nvidiaTemperature;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"NVIDIA temperature unavailable: {ex.Message}");
-                }
+                float temperature = gpu == _selectedGpu ? nvidiaSample?.Temperature ?? -1 : -1;
+                if (!IsValidGpuTemperature(temperature))
+                    temperature = ReadAdapterTemperature(gpu);
+                if (!IsValidGpuTemperature(temperature) && gpu.VendorId == DxgiAdapters.AmdVendorId)
+                    temperature = GetAmdGpuService(gpu).GetGpuTemperature();
+
+                if (IsValidGpuTemperature(temperature))
+                    hottest = Math.Max(hottest, temperature);
+                else if (gpu.VendorId == DxgiAdapters.NvidiaVendorId)
+                    needsNvidiaFallback = true;
             }
 
-            if (temperature <= 0 && _adlService?.IsAvailable == true)
-                temperature = _adlService.GetGpuTemperature();
+            if (needsNvidiaFallback)
+                hottest = Math.Max(hottest, ReadHighestNvidiaTemperature());
 
-            _lastGpuTemp = float.IsFinite(temperature) && temperature > 0 ? temperature : -1;
+            _lastGpuTemp = hottest;
             _lastGpuTempTime = DateTime.Now;
             return _lastGpuTemp;
+        }
+
+        private static bool IsValidGpuTemperature(float temperature) => float.IsFinite(temperature) && temperature > 0;
+
+        private static float ReadHighestNvidiaTemperature()
+        {
+            float hottest = -1;
+            if (FindNvidiaSmi() is not string smiPath) return hottest;
+
+            try
+            {
+                using var process = new Process
+                {
+                    StartInfo = new ProcessStartInfo(smiPath, "--query-gpu=temperature.gpu --format=csv,noheader,nounits")
+                    {
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        CreateNoWindow = true
+                    }
+                };
+                foreach (string line in ReadNvidiaOutput(process).Split('\n'))
+                {
+                    if (float.TryParse(line, System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out float temperature) &&
+                        IsValidGpuTemperature(temperature))
+                        hottest = Math.Max(hottest, temperature);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"NVIDIA temperature unavailable: {ex.Message}");
+            }
+
+            return hottest;
+        }
+
+        private AmdAdlService GetAmdGpuService(DxgiAdapters.Adapter gpu)
+        {
+            if (!_amdGpuServices.TryGetValue(gpu, out var service))
+            {
+                service = new AmdAdlService(gpu.Name);
+                _amdGpuServices.Add(gpu, service);
+            }
+            return service;
+        }
+
+        private void DisposeAmdGpuServices()
+        {
+            foreach (var service in _amdGpuServices.Values) service.Dispose();
+            _amdGpuServices.Clear();
+            _adlService = null;
         }
 
         private static float ReadAdapterTemperature(DxgiAdapters.Adapter gpu)
@@ -878,7 +928,8 @@ namespace MeterBar.Services
                 };
 
                 if (D3DKMTQueryAdapterInfo(ref query) != 0) return -1;
-                return Marshal.PtrToStructure<D3DKMT_ADAPTER_PERFDATA>(buffer).Temperature / 10f;
+                uint temperature = Marshal.PtrToStructure<D3DKMT_ADAPTER_PERFDATA>(buffer).Temperature;
+                return temperature == uint.MaxValue ? -1 : temperature / 10f;
             }
             finally
             {
@@ -992,7 +1043,7 @@ namespace MeterBar.Services
                 _cpuCounter.Dispose();
                 foreach (var set in _diskCounters.Values) set.Dispose();
                 foreach (var c in _gpuCounters.Values) c.Dispose();
-                _adlService?.Dispose();
+                DisposeAmdGpuServices();
             }
             catch { }
         }

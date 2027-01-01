@@ -438,7 +438,8 @@
                                                         <ColumnDefinition Width="130" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="GPU Temperature" VerticalAlignment="Center" Opacity="0.8"/>
+                                                    <TextBlock Text="GPU Temperature" VerticalAlignment="Center" Opacity="0.8"
+                                                               ToolTip="Shows the highest available temperature across all GPUs."/>
                                                     <ui:ToggleSwitch Grid.Column="1" IsOn="{Binding Config.ShowTemp, Mode=TwoWay}" OnContent="" OffContent="" Margin="10,0,0,0" />
                                                 </Grid>
                                             </StackPanel>
@@ -495,7 +496,8 @@
                                         </ComboBox>
 
                                         <TextBlock Text="Graphics Card" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,8"/>
-                                        <ComboBox x:Name="GpuAdapterCombo" SelectedValue="{Binding Config.GpuAdapter, Mode=TwoWay, UpdateSourceTrigger=Explicit}" SelectionChanged="AdapterSelectionChanged" SelectedValuePath="Content" HorizontalAlignment="Stretch" Margin="0,0,0,16">
+                                        <ComboBox x:Name="GpuAdapterCombo" SelectedValue="{Binding Config.GpuAdapter, Mode=TwoWay, UpdateSourceTrigger=Explicit}" SelectionChanged="AdapterSelectionChanged" SelectedValuePath="Content" HorizontalAlignment="Stretch" Margin="0,0,0,16"
+                                                  ToolTip="Default follows the GPU driving the Windows primary display. Select a graphics card by name to monitor it directly.">
                                             <ComboBoxItem Content="Default" />
                                         </ComboBox>
 

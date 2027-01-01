@@ -799,6 +799,7 @@ namespace MeterBar
             if (msg == WM_DPICHANGED) { _currentDpi = (uint)(wParam.ToInt32() & 0xFFFF); _dpiScale = _currentDpi / 96.0f; ClearCaches(); AlignToTaskbarCenter(); UpdateLayer(); return IntPtr.Zero; }
             if (msg == WM_DISPLAYCHANGE || msg == WM_SETTINGCHANGE)
             {
+                if (msg == WM_DISPLAYCHANGE) _telemetry.RefreshDefaultGpu();
                 AlignToTaskbarCenter();
                 QueueThemeRefresh();
                 return IntPtr.Zero;
