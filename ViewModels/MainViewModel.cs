@@ -1,9 +1,9 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using Kil0bitSystemMonitor.Models;
+using MeterBar.Models;
 
-namespace Kil0bitSystemMonitor.ViewModels
+namespace MeterBar.ViewModels
 {
     public class MainViewModel : INotifyPropertyChanged
     {

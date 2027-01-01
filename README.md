@@ -1,138 +1,62 @@
-# kil0bit System Monitor v4
+﻿# MeterBar — The System Monitor
 
-<div align="center">
+<img src="icon.png" width="80" alt="MeterBar icon" />
 
-<img src="icon.png" width="100" height="100" alt="kil0bit System Monitor" />
+MeterBar is a Windows 11 system monitor that shows live hardware readings in a small overlay. Snap it to the taskbar or position it elsewhere on your desktop. MeterBar is a fork of [Kil0bit System Monitor](https://github.com/kil0bit-kb/kil0bit-system-monitor).
 
-**The high-precision, low-latency system monitor for Windows 11.**  
-Built with C#, WPF, and raw Win32 power  
+[Download MeterBar](https://github.com/Cophla/MeterBar/releases/latest) · [User guide](GUIDE.md) · [Report an issue](https://github.com/Cophla/MeterBar/issues)
 
-[Releases](https://github.com/Cophla/kil0bit-system-monitor/releases) | [User Guide](GUIDE.md) | [Report Bug](https://github.com/kil0bit-kb/kil0bit-system-monitor/issues)
+## What it monitors
 
-[![GitHub release](https://img.shields.io/github/v/release/kil0bit-kb/kil0bit-system-monitor?style=flat-square)](https://github.com/Cophla/kil0bit-system-monitor/releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
-[![.NET 11](https://img.shields.io/badge/.NET-11.0-blueviolet?style=flat-square)](https://dotnet.microsoft.com/en-us/download/dotnet/11.0)
+- Network upload and download speeds for the selected adapter.
+- CPU usage and the hottest available CPU core, with package temperature as a fallback.
+- GPU usage, temperature, and VRAM for the selected graphics adapter. Readings depend on hardware and driver support.
+- RAM usage in GB or percent and low-memory warnings.
+- Free space for each selected drive letter and activity for its physical disk.
 
-</div>
+Right-click the overlay to open Settings. You can choose readings and hardware, adjust the appearance, and change the refresh interval. Fresh installations default to five seconds. To mute release notifications, turn off **Notify me about new releases** under **Settings → About**.
 
----
+## Requirements
 
-## ✨ Why kil0bit System Monitor?
+| Requirement | Details |
+| --- | --- |
+| Windows | 64-bit Windows 11 on an x64 PC |
+| Runtime | [Microsoft .NET 11 Desktop Runtime for Windows x64](https://dotnet.microsoft.com/download/dotnet/11.0). Setup checks for it before installing. |
+| Administrator approval | Required for an all-users installation and for optional protected CPU temperature support. |
+| CPU temperature | Compatible sensors and the bundled PawnIO driver. Setup can install the optional reader for either installation scope. |
 
-Kil0bit System Monitor is a modern successor to legacy taskbar monitors. It’s designed specifically for **Windows 11 power users** who need accurate, real-time metrics without the bloat of Electron or the overhead of high-level monitoring tools.
+## Install or upgrade
 
-### 📊 Core Features
-- **🚀 Ultra-Lightweight** — Dropped WinUI 3 for a lean WPF + Win32 engine. Tiny binary, zero bloat.
-- **⚡ Ultra-Low Overhead** — Uses low-level Win32 APIs and GDI+ for near-zero CPU usage.
-- **🖥️ Taskbar Integration** — Sits directly inside your taskbar. Always visible, never in your way.
-- **📐 Flexible Layout** — Enable "Snap to Taskbar" for a native look, or disable it to **free-float** the overlay anywhere on your desktop.
-- **🏠 High-Performance Dashboard** — A modern, snappy control center built for speed.
-- **🎨 Pixel-Perfect Design** — Glassmorphism, Mica effects, and fully customizable themes.
-- **🛡️ High-DPI Ready** — Precision rendering that looks sharp on 4K, Ultrawides, and multi-monitor setups.
-- **⚙️ Power-User Settings** — Customize sensors (CPU, GPU, Network, Disk), colors, and smart startup behavior.
+1. Download **MeterBar-v5.0.0-Setup.exe** from [Releases](https://github.com/Cophla/MeterBar/releases/tag/v5.0.0).
+2. Run Setup and choose **Install for me only** to install under your Windows profile or **Install for all users** to install under Program Files.
+3. Keep the same scope when upgrading. To change scopes, uninstall the existing copy first and choose whether to keep its settings.
 
----
+For CPU temperature, open **Settings → Monitoring**. If access is needed, select **Enable CPU temperature access** and approve the administrator prompt. Supported sensors will show a reading in the overlay once **Hottest CPU Core** is enabled.
 
-## ✨ v4
-- **🪶 Lightweight installer**: The setup executable is about 2.9 MiB and uses the separately installed .NET 11 Desktop Runtime.
-- **🚀 Multi-Disk Monitoring**: Track activity across all your drives simultaneously with a dynamic 3x3 layout.
-- **📐 Smart Alignment**: Pixel-perfect layout stability across Icon, Text, and Compact modes.
-- **🛡️ Admin-Less Telemetry**: Access hardware telemetry without UAC elevation or system crashes.
-- **🖥️ Taskbar Stability**: Hybrid Owned-Appbar integration for rock-solid visibility during system interactions.
-- **🏠 Refined Dashboard**: Modern, high-contrast Welcome screen with glassmorphism effects.
+## Build from source
 
-## 📸 Screenshots
-
-### 🛠️ Professional Dashboard
-![Settings Dashboard](Assets/preview/dashboard.png)
-
-### 📊 Multi-Disk Monitoring & Settings
-![Monitoring Config](Assets/preview/monitoring.png)
-
-### 📈 Refined Overlay Modes
-
-<div align="center">
-  <p><b>Detailed Mode (Maximum Telemetry)</b></p>
-  <img src="Assets/preview/detailed.png" width="500" alt="Detailed Style" />
-  <p><b>Compact Mode (Clean & Minimal)</b></p>
-  <img src="Assets/preview/compact.png" width="500" alt="Compact Style" />
-</div>
-
----
-
-### 1. Install the .NET Desktop Runtime
-
-Install the [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/11.0) for your system.
-
-### 2. Download the Installer
-Head over to the [**Releases**](https://github.com/Cophla/kil0bit-system-monitor/releases) page and download:
-- **`Kil0bitSystemMonitor-v4.0.3-Setup.exe`**
-
-### 3. Run & Enjoy
-Approve the Windows prompt to install the monitor in Program Files. The monitor starts with standard privileges by default. If CPU temperature needs elevated access, select **Enable administrator launch** during setup from the administrator account that will use the monitor. The installed shortcuts and **Launch on Startup** use that option. On upgrade, leaving it unchecked removes the previous elevated launch tasks.
-
----
-
-## 🔨 Build from Source
-
-### Prerequisites
-- **.NET 11 SDK**.
-- **Inno Setup 6** to build the installer.
-- **Windows 11** (recommended) or Windows 10 (Build 19041+).
-
-### Steps
-```powershell
-# Clone the repository
-git clone https://github.com/kil0bit-kb/kil0bit-system-monitor.git
-cd kil0bit-system-monitor
-
-# Build the project
-dotnet build -c Release
-```
-The resulting executable will be in `bin/Release/net11.0-windows7.0/`.
-
-### Build the installer
-
-Run this from the repository root in PowerShell.
+Install the x64 .NET 11 SDK and Inno Setup 6. From PowerShell:
 
 ```powershell
-$version = '4.0.3'
+git clone https://github.com/Cophla/MeterBar.git
+cd MeterBar
+
+$version = '5.0.0'
 .\Get-PawnIOSetup.ps1
-dotnet publish .\Kil0bitSystemMonitor.csproj -c Release --self-contained false `
+dotnet publish MeterBar.csproj -c Release -r win-x64 --self-contained false `
   -p:PublishSingleFile=false -p:DebugType=none -p:DebugSymbols=false `
-  "-p:Version=$version" -o release-output
+  "-p:Version=$version" -o meterbar-publish
 if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
-& 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' .\installer.iss "/DAppVersion=$version"
+
+$compiler = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+& $compiler .\cpu-sensor-helper.iss "/DAppVersion=$version"
+if ($LASTEXITCODE -ne 0) { throw 'CPU sensor helper packaging failed.' }
+& $compiler .\installer.iss "/DAppVersion=$version"
+if ($LASTEXITCODE -ne 0) { throw 'MeterBar packaging failed.' }
 ```
 
-The installer is written to `Output/Kil0bitSystemMonitor-v4.0.3-Setup.exe`.
+Setup is written to `Output/MeterBar-v5.0.0-Setup.exe`.
 
----
+## Licenses
 
-## 🧰 The Tech Stack
-
-| Layer | Technology |
-|---|---|
-| **Language** | C# |
-| **Framework** | WPF + ModernWPF |
-| **Runtime** | .NET 11 Desktop Runtime |
-| **Graphics** | Win32 GDI+ (BitBlt, AlphaBlend) |
-| **Persistence** | JSON (`ConfigService`) |
-
----
-
-## ❤️ Credits & Support
-
-| Platform | Link |
-|---|---|
-| 📺 YouTube | [@kilObit](https://www.youtube.com/@kilObit) |
-| ✍️ Blog | [kil0bit.blogspot.com](https://kil0bit.blogspot.com/) |
-| ❤️ Support the Dev | [Patreon](https://www.patreon.com/cw/KB_kilObit) |
-
-CPU core temperature readings use [Libre Hardware Monitor 0.9.6](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6), licensed under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/).
-
-Setup includes the official [PawnIO 2.2.0 installer](https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0) for CPU temperature monitoring on 64-bit Windows. When setup detects a missing or older version, select **Install the PawnIO driver for CPU temperature monitoring** if you want it. A compatible installed driver remains available. If **Hottest CPU Core** shows **N/A**, check that PawnIO is installed, restart if setup requested it, and try running the monitor as administrator. **TMP** in the CPU section shows the hottest available core or falls back to the CPU package temperature.
-
-The PawnIO driver is distributed under the [GNU GPL and its linking exception](https://github.com/namazso/PawnIO#readme). [PawnIO driver source code](https://github.com/namazso/PawnIO)
-
-Built with ❤️ by **KB - kil0bit**.
+MeterBar is distributed under the [MIT License](LICENSE). CPU sensor readings use [Libre Hardware Monitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6) under [MPL 2.0](https://www.mozilla.org/MPL/2.0/). The bundled [PawnIO installer](https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0) installs the [PawnIO driver](https://github.com/namazso/PawnIO), which is distributed under the GNU GPL with its linking exception.

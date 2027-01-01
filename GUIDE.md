@@ -1,4 +1,4 @@
-# kil0bit System Monitor — User Guide (v4.0.3)
+# MeterBar — User Guide (v5.0.0)
 
 A complete guide to using, customizing, and mastering your hardware telemetry overlay.
 
@@ -7,7 +7,7 @@ A complete guide to using, customizing, and mastering your hardware telemetry ov
 ## 🛠️ Getting Started
 
 ### 1. Installation
-Install the [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/11.0), then download and run **`Kil0bitSystemMonitor-v4.0.3-Setup.exe`** from [GitHub Releases](https://github.com/Cophla/kil0bit-system-monitor/releases). Setup adds a Start menu shortcut and offers an optional desktop shortcut.
+On x64 Windows 11, install the [x64 .NET 11 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/11.0), then download and run **`MeterBar-v5.0.0-Setup.exe`** from [GitHub Releases](https://github.com/Cophla/MeterBar/releases). Setup adds a Start menu shortcut and offers an optional desktop shortcut.
 
 ---
 
@@ -36,7 +36,7 @@ The Home dashboard is your high-level control center. It features four primary q
 1. **General**: Configure startup behavior and app lifecycle.
 2. **Monitoring**: Select which hardware sensors to track.
 3. **Appearance**: Customize font, colors, and styling.
-4. **About**: View version history and developer links.
+4. **About**: See the installed MeterBar and .NET versions, find GitHub links, and mute new release notifications.
 
 ---
 
@@ -56,12 +56,15 @@ Open the **Settings Window** to customize your experience:
 ### 📊 Monitoring & Sensors
 - **Sensor Selection**: Choose which metrics you want to see (CPU, RAM, NET, GPU, DISK).
 - **Network Adapter**: If you have multiple network cards (Wi-Fi, Ethernet, VPN), pick the one you want to track.
-- **Multi-Disk Selection**: Select up to nine drives to display activity in a 3×3 layout. The overlay shows a label for each drive, such as C:DK or D:DK.
+- **Storage Activity**: Enable Disk Activity % or Free Space %, then select individual drive letters. Activity measures the underlying physical disk. Free space is reported per drive letter.
+
+
+CPU temperature requires access to protected sensors. If you do not already see the enabled status, select **Enable CPU temperature access** and approve the Windows administrator prompt. The optional helper and PawnIO driver can be installed from Setup.
 
 ### 🎨 Appearance & Design
 - **Accent Color**: Pick a color that matches your Windows theme.
-- **Font Selection**: Choose from high-legibility fonts (Segoe UI, Outfit, Inter).
-- **Design Mode**: Toggle between **Standard** and **Compact** modes for different levels of detail.
+- **Font Selection**: Choose from high-legibility fonts (Segoe UI, Inter, and Consolas).
+- **Display Mode**: Toggle between **Text** and **Compact** modes for different levels of detail.
 
 ---
 
@@ -83,5 +86,4 @@ A: In **Monitoring** settings, select the correct active Network Adapter from th
 
 ## 🌐 Community & Support
 
-Built with ❤️ by **KB - kil0bit**.
-For feedback, bug reports, or feature requests, visit the [GitHub Repository](https://github.com/kil0bit-kb/kil0bit-system-monitor).
+For feedback, bug reports, or feature requests, visit the [GitHub Repository](https://github.com/Cophla/MeterBar).

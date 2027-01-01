@@ -5,10 +5,10 @@ using System.Runtime.InteropServices;
 using System.Net.NetworkInformation;
 using System.Timers;
 using System.Management;
-using Kil0bitSystemMonitor.Models;
+using MeterBar.Models;
 using LibreHardwareMonitor.Hardware;
 
-namespace Kil0bitSystemMonitor.Services
+namespace MeterBar.Services
 {
     public class TelemetryService : IDisposable
     {
@@ -21,9 +21,6 @@ namespace Kil0bitSystemMonitor.Services
         private Computer? _cpuSensors;
         private bool _cpuSensorsUnavailable;
         private bool _cpuSensorsDisposed;
-        // Libre Hardware Monitor uses these names for individual Intel and AMD cores.
-        private static readonly System.Text.RegularExpressions.Regex CpuCoreSensorName =
-            new(@"\A(?:CPU )?(?:(?:P|E)-)?Core(?: #[0-9]+)?\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         private class DiskCounterSet : IDisposable {
             public string[] DriveLetters { get; init; } = Array.Empty<string>();
             public PerformanceCounter? Usage { get; init; }
@@ -455,6 +452,12 @@ namespace Kil0bitSystemMonitor.Services
             // CPU
             metrics.CpuUsage = _cpuCounter.NextValue();
             (metrics.CpuCoreTemperature, metrics.CpuPackageTemperature) = ReadCpuTemperatures();
+            if (_config.Config.ShowCpuCoreTemperature && metrics.CpuCoreTemperature == null)
+            {
+                var (core, package) = App.CpuSensorHelper.Read();
+                metrics.CpuCoreTemperature = core;
+                metrics.CpuPackageTemperature ??= package;
+            }
 
             // RAM
             var memStatus = new MEMORYSTATUSEX();
@@ -782,30 +785,7 @@ namespace Kil0bitSystemMonitor.Services
                         _cpuSensors.Open();
                     }
 
-                    float? hottest = null;
-                    float? package = null;
-                    foreach (var cpu in _cpuSensors.Hardware)
-                    {
-                        if (cpu.HardwareType != HardwareType.Cpu) continue;
-
-                        cpu.Update();
-                        foreach (var sensor in cpu.Sensors)
-                        {
-                            if (sensor.SensorType != SensorType.Temperature ||
-                                sensor.Value is not float temperature || !float.IsFinite(temperature) ||
-                                temperature <= 0)
-                            {
-                                continue;
-                            }
-
-                            if (CpuCoreSensorName.IsMatch(sensor.Name))
-                                hottest = Math.Max(hottest ?? temperature, temperature);
-                            else if (sensor.Name is "CPU Package" or "Core (Tdie)" or "Core (Tctl/Tdie)")
-                                package = Math.Max(package ?? temperature, temperature);
-                        }
-                    }
-
-                    return (hottest, package);
+                    return CpuTemperatureReader.Read(_cpuSensors);
                 }
                 catch (Exception ex)
                 {

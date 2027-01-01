@@ -2,7 +2,7 @@ using System;
 using System.Windows.Data;
 using System.Globalization;
 
-namespace Kil0bitSystemMonitor.Helpers
+namespace MeterBar.Helpers
 {
     public class StringFormatConverter : IValueConverter
     {

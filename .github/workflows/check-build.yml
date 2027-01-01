@@ -23,19 +23,22 @@ jobs:
 
     - name: Publish project (Dry Run)
       run: |
-        dotnet publish Kil0bitSystemMonitor.csproj `
+        dotnet publish MeterBar.csproj `
           -c Release `
+          -r win-x64 `
           --self-contained false `
           -p:PublishSingleFile=false `
           -p:DebugType=none `
           -p:DebugSymbols=false `
-          -o release-output
+          -o meterbar-publish
 
     - name: Download PawnIO installer
       run: ./Get-PawnIOSetup.ps1
 
     - name: Verify Installer Build (Dry Run)
       run: |
-        $project = [xml](Get-Content Kil0bitSystemMonitor.csproj -Raw)
+        $project = [xml](Get-Content MeterBar.csproj -Raw)
         $version = $project.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+        & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" cpu-sensor-helper.iss "/DAppVersion=$version"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss "/DAppVersion=$version"

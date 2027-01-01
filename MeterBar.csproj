@@ -4,29 +4,30 @@
         <OutputType>WinExe</OutputType>
         <ApplicationIcon>icon.ico</ApplicationIcon>
         <Win32Icon>icon.ico</Win32Icon>
-        <Authors>KB - kil0bit</Authors>
-        <Company>KB - kil0bit</Company>
-        <Product>Kil0bit System Monitor</Product>
+        <Authors>KB - kil0bit; Cophla</Authors>
+        <Company>Cophla</Company>
+        <Product>MeterBar — The System Monitor</Product>
         <Description>Advanced Hardware Telemetry Overlay for Windows 11</Description>
         <Copyright>Copyright © 2026 KB - kil0bit</Copyright>
         <UseWPF>true</UseWPF>
         <UseWindowsForms>true</UseWindowsForms>
         <DefaultLanguage>en-US</DefaultLanguage>
-        <Version>4.0.3</Version>
+        <Version>5.0.0</Version>
 
         <!-- Project Options -->
         <Nullable>enable</Nullable>
         <LangVersion>latest</LangVersion>
         <ImplicitUsings>enable</ImplicitUsings>
         <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
-        <AssemblyName>Kil0bitSystemMonitor</AssemblyName>
-        <RootNamespace>Kil0bitSystemMonitor</RootNamespace>
+        <AssemblyName>MeterBar</AssemblyName>
+        <RootNamespace>MeterBar</RootNamespace>
 
         <!-- App Options -->
         <ApplicationManifest>app.manifest</ApplicationManifest>
     </PropertyGroup>
 
     <ItemGroup>
+        <Resource Include="icon.ico" />
         <None Include="icon.ico">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </None>

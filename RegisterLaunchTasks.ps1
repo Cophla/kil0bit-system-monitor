@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory)]
     [string] $InstallDirectory,
-    [string] $TaskName = 'Kil0bit System Monitor',
+    [string] $TaskName = 'MeterBar',
     [switch] $Disable
 )
 
@@ -18,7 +18,7 @@ if ($Disable) {
     return
 }
 
-$executable = Join-Path $InstallDirectory 'Kil0bitSystemMonitor.exe'
+$executable = Join-Path $InstallDirectory 'MeterBar.exe'
 if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw "The monitor executable is missing from $InstallDirectory."
 }

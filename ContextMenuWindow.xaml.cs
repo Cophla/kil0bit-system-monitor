@@ -2,13 +2,13 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
-using Kil0bitSystemMonitor.ViewModels;
-using Kil0bitSystemMonitor.Services;
-using Kil0bitSystemMonitor.Helpers;
+using MeterBar.ViewModels;
+using MeterBar.Services;
+using MeterBar.Helpers;
 using ContextMenu = System.Windows.Controls.ContextMenu;
 using MenuItem = System.Windows.Controls.MenuItem;
 
-namespace Kil0bitSystemMonitor
+namespace MeterBar
 {
     public partial class ContextMenuWindow : Window
     {
@@ -54,7 +54,7 @@ namespace Kil0bitSystemMonitor
             var aboutItem = new MenuItem { Header = "About" };
             aboutItem.Click += (s, e) =>
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/kil0bit-kb/kil0bit-system-monitor") { UseShellExecute = true });
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/Cophla/MeterBar") { UseShellExecute = true });
                 this.Close();
             };
 

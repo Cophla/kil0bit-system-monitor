@@ -1,5 +1,5 @@
 <Solution>
-    <Project Path="Kil0bitSystemMonitor.csproj">
+    <Project Path="MeterBar.csproj">
         <Deploy />
     </Project>
     <Properties Name="Visual Studio">

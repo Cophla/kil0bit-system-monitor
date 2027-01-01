@@ -34,6 +34,7 @@ bld/
 [Oo]bj/
 /Output/
 /release-output/
+/meterbar-publish/
 /PawnIO_setup.exe
 [Ll]og/
 [Ll]ogs/
@@ -491,6 +492,8 @@ AGENT_GUIDE.md
 
 # App Settings & Data
 kil0bit-system-monitor/config.json
+meterbar/config.json
+meterbar-personal/config.json
 *.log
 
 # Gemini / Agent artifacts

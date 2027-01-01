@@ -1,7 +1,7 @@
 using System.Windows.Media;
 using System.Linq;
 
-namespace Kil0bitSystemMonitor.Models
+namespace MeterBar.Models
 {
     public class DiskMetric
     {
@@ -86,6 +86,9 @@ namespace Kil0bitSystemMonitor.Models
         public bool ShowOverlay { get => _showOverlay; set { _showOverlay = value; OnPropertyChanged(); } }
         public bool LockPosition { get => _lockPosition; set { _lockPosition = value; OnPropertyChanged(); } }
         public bool LaunchOnStartup { get => _launchOnStartup; set { _launchOnStartup = value; OnPropertyChanged(); } }
+        private bool _notifyAboutUpdates = true;
+        public bool NotifyAboutUpdates { get => _notifyAboutUpdates; set { _notifyAboutUpdates = value; OnPropertyChanged(); } }
+        public string? LastUpdateNotification { get; set; }
 
         public bool ShowCpu { get => _showCpu; set { _showCpu = value; OnPropertyChanged(); } }
         public bool ShowCpuCoreTemperature { get => _showCpuCoreTemperature; set { _showCpuCoreTemperature = value; OnPropertyChanged(); } }

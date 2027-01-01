@@ -4,12 +4,12 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
 using System.Text;
-using Kil0bitSystemMonitor.Helpers;
-using Kil0bitSystemMonitor.Services;
-using Kil0bitSystemMonitor.ViewModels;
-using Kil0bitSystemMonitor.Models;
+using MeterBar.Helpers;
+using MeterBar.Services;
+using MeterBar.ViewModels;
+using MeterBar.Models;
 
-namespace Kil0bitSystemMonitor
+namespace MeterBar
 {
     public class OverlayWindow : IDisposable
     {
@@ -27,8 +27,9 @@ namespace Kil0bitSystemMonitor
         private bool _isHovered = false;
         private bool _trackingMouse = false;
         private bool _shellFullscreen = false;
-        private bool _menuOverlapsOverlay;
+        private bool _themeRefreshQueued;
         private bool _appbarRegistered = false;
+        private volatile bool _disposed;
         private readonly Action<SystemMetrics>? _onMetricsUpdated;
         private readonly System.ComponentModel.PropertyChangedEventHandler? _onConfigPropertyChanged;
         private uint _currentDpi = 96;
@@ -80,6 +81,9 @@ namespace Kil0bitSystemMonitor
         private const int WM_DISPLAYCHANGE = 0x007E;
         private const int WM_DPICHANGED = 0x02E0;
         private const int WM_SETTINGCHANGE = 0x001A;
+        private const int WM_SYSCOLORCHANGE = 0x0015;
+        private const int WM_THEMECHANGED = 0x031A;
+        private const int WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
         private const uint TME_LEAVE = 0x00000002;
         public const int WM_SETICON = 0x0080;
         public const int ICON_BIG = 1;
@@ -91,6 +95,7 @@ namespace Kil0bitSystemMonitor
         private const uint ABN_FULLSCREENAPP = 0x00000002;
         private const uint ABM_WINDOWPOSCHANGED = 0x00000009;
         private const uint GW_HWNDPREV = 3;
+        private const uint SWP_NOOWNERZORDER = 0x0200;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct WINDOWPOS { public IntPtr hwnd; public IntPtr hwndInsertAfter; public int x; public int y; public int cx; public int cy; public uint flags; }
@@ -110,16 +115,13 @@ namespace Kil0bitSystemMonitor
                 wc.style = 0x0008;
                 wc.lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProc);
                 wc.hInstance = GetModuleHandle(null);
-                wc.lpszClassName = "Kil0bitOverlayWndClass_Main";
+                wc.lpszClassName = "MeterBarOverlayWindow";
                 wc.hCursor = LoadCursor(IntPtr.Zero, 32512);
 
                 try
                 {
-                    string iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "icon.png");
-                    if (System.IO.File.Exists(iconPath))
-                    {
-                        using (var bmp = new System.Drawing.Bitmap(iconPath)) _hIcon = bmp.GetHicon();
-                    }
+                    string iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "icon.ico");
+                    _hIcon = Win32Helper.LoadImage(IntPtr.Zero, iconPath, 1, 32, 32, 0x0010);
                 }
                 catch { }
 
@@ -131,7 +133,7 @@ namespace Kil0bitSystemMonitor
                 int y = (int)_config.Config.Y;
                 if (x < -10000 || x > 10000 || y < -10000 || y > 10000) { x = 100; y = 100; }
 
-                _hWnd = CreateWindowEx(WS_EX_LAYERED | WS_EX_TOOLWINDOW | (_config.Config.AlwaysOnTop ? WS_EX_TOPMOST : 0), "Kil0bitOverlayWndClass_Main", "Kil0bit System Monitor Overlay", WS_POPUP, x, y, 300, 32, IntPtr.Zero, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
+                _hWnd = CreateWindowEx(WS_EX_LAYERED | WS_EX_TOOLWINDOW | (_config.Config.AlwaysOnTop ? WS_EX_TOPMOST : 0), "MeterBarOverlayWindow", "MeterBar Overlay", WS_POPUP, x, y, 300, 32, IntPtr.Zero, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
                 if (_hWnd == IntPtr.Zero) throw new Exception("Failed to create window");
 
                 if (_hIcon != IntPtr.Zero) { SendMessage(_hWnd, WM_SETICON, (IntPtr)ICON_BIG, _hIcon); SendMessage(_hWnd, WM_SETICON, (IntPtr)ICON_SMALL, _hIcon); }
@@ -159,6 +161,7 @@ namespace Kil0bitSystemMonitor
 
                 _onMetricsUpdated = (m) => {
                     _dispatcher.BeginInvoke(() => {
+                        if (_disposed) return;
                         _viewModel.Metrics = m;
                         // Only re-render if visible or transitioning
                         if (_targetAlpha > 0 || _currentAlpha > 0) UpdateLayer();
@@ -169,6 +172,7 @@ namespace Kil0bitSystemMonitor
 
                 _onConfigPropertyChanged = (s, e) => {
                     _dispatcher.BeginInvoke(() => {
+                        if (_disposed) return;
                         if (e.PropertyName == nameof(_config.Config.AccentColorHex) || e.PropertyName == nameof(_config.Config.LabelColorHex) || e.PropertyName == nameof(_config.Config.BackgroundColorHex) || e.PropertyName == nameof(_config.Config.PodColorHex) || e.PropertyName == nameof(_config.Config.FontFamily)
                             || e.PropertyName == nameof(_config.Config.NetLabelColorHex) || e.PropertyName == nameof(_config.Config.CpuRamLabelColorHex) || e.PropertyName == nameof(_config.Config.GpuLabelColorHex) || e.PropertyName == nameof(_config.Config.DiskLabelColorHex)
                             || e.PropertyName == nameof(_config.Config.NetAccentColorHex) || e.PropertyName == nameof(_config.Config.CpuRamAccentColorHex) || e.PropertyName == nameof(_config.Config.GpuAccentColorHex) || e.PropertyName == nameof(_config.Config.DiskAccentColorHex))
@@ -178,14 +182,12 @@ namespace Kil0bitSystemMonitor
                         }
                         if (e.PropertyName == nameof(_config.Config.StickToTaskbar))
                         {
-                            // Snapping toggle handled dynamically to clear/restore HWND parent
                             if (_config.Config.StickToTaskbar)
                             {
                                 AttachToTaskbar();
                             }
                             else
                             {
-                                // Remove taskbar owner so it floats freely
                                 Win32Helper.SetWindowLongPtr(_hWnd, Win32Helper.GWL_HWNDPARENT, IntPtr.Zero);
                                 UnregisterAppBar();
                                 _shellFullscreen = false;
@@ -208,9 +210,10 @@ namespace Kil0bitSystemMonitor
 
         private void EnforceZOrder(object? state)
         {
+            if (_disposed) return;
             _dispatcher.BeginInvoke(() =>
             {
-                if (_hWnd == IntPtr.Zero) return;
+                if (_disposed || _hWnd == IntPtr.Zero) return;
                 UpdateZOrder();
                 UpdateVisibility();
             });
@@ -218,9 +221,7 @@ namespace Kil0bitSystemMonitor
 
         private void UpdateZOrder()
         {
-            _menuOverlapsOverlay = _config.Config.StickToTaskbar && HasOverlappingPopupMenu();
-
-            if (!_overlayVisible || _menuOverlapsOverlay) return;
+            if (!_overlayVisible) return;
 
             bool keepOnTop = _config.Config.AlwaysOnTop;
             bool isTopmost = (Win32Helper.GetWindowLong(_hWnd, Win32Helper.GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
@@ -231,15 +232,15 @@ namespace Kil0bitSystemMonitor
             if (keepOnTop && GetGUIThreadInfo(0, ref gui) && (gui.flags & menuMode) != 0) return;
 
             IntPtr foreground = GetForegroundWindow();
-            var className = new StringBuilder(256);
-            Win32Helper.GetClassName(foreground, className, className.Capacity);
-            if (keepOnTop && className.ToString() is ("Shell_TrayWnd" or "Shell_SecondaryTrayWnd")) return;
-
+            var foregroundClass = new StringBuilder(256);
+            Win32Helper.GetClassName(foreground, foregroundClass, foregroundClass.Capacity);
+            if (keepOnTop && foregroundClass.ToString() is ("Shell_TrayWnd" or "Shell_SecondaryTrayWnd")) return;
+            if (keepOnTop && _config.Config.StickToTaskbar && HasOverlappingPopupMenu()) return;
             if (keepOnTop && isTopmost && GetWindow(_hWnd, GW_HWNDPREV) == IntPtr.Zero) return;
 
             IntPtr order = keepOnTop ? Win32Helper.HWND_TOPMOST : Win32Helper.HWND_NOTOPMOST;
             SetWindowPos(_hWnd, order, 0, 0, 0, 0,
-                Win32Helper.SWP_NOMOVE | Win32Helper.SWP_NOSIZE | Win32Helper.SWP_NOACTIVATE);
+                Win32Helper.SWP_NOMOVE | Win32Helper.SWP_NOSIZE | Win32Helper.SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }
 
         private bool HasOverlappingPopupMenu()
@@ -271,17 +272,11 @@ namespace Kil0bitSystemMonitor
             }
         }
 
-        private void RegisterAppBar() { if (_appbarRegistered || _hWnd == IntPtr.Zero) return; APPBARDATA abd = new APPBARDATA { cbSize = Marshal.SizeOf(typeof(APPBARDATA)), hWnd = _hWnd, uCallbackMessage = WM_APPBAR_CALLBACK }; SHAppBarMessage(ABM_NEW, ref abd); _appbarRegistered = true; }
+        private void RegisterAppBar() { if (_appbarRegistered || _hWnd == IntPtr.Zero) return; APPBARDATA abd = new APPBARDATA { cbSize = Marshal.SizeOf(typeof(APPBARDATA)), hWnd = _hWnd, uCallbackMessage = WM_APPBAR_CALLBACK }; _appbarRegistered = SHAppBarMessage(ABM_NEW, ref abd) != IntPtr.Zero; }
         private void UnregisterAppBar() { if (!_appbarRegistered || _hWnd == IntPtr.Zero) return; APPBARDATA abd = new APPBARDATA { cbSize = Marshal.SizeOf(typeof(APPBARDATA)), hWnd = _hWnd }; SHAppBarMessage(ABM_REMOVE, ref abd); _appbarRegistered = false; }
         private void UpdateVisibility()
         {
-            if (_menuOverlapsOverlay)
-            {
-                _hideDebounceTimer?.Stop();
-                if (_targetAlpha != 0) { _targetAlpha = 0; StartFade(); }
-                return;
-            }
-
+            if (_disposed) return;
             bool show = ShouldShowOverlay();
             if (show)
             {
@@ -706,6 +701,20 @@ namespace Kil0bitSystemMonitor
 
         private float GetCachedMeasure(string t, Font f) { if (_offscreenGraphics == null) return 0; string k = $"{t}_{f.Name}_{f.Size}_{f.Style}"; if (!_measureCache.TryGetValue(k, out var w)) { w = _offscreenGraphics.MeasureString(t, f, PointF.Empty, StringFormat.GenericTypographic).Width; _measureCache[k] = w; } return w; }
         private void ClearCaches() { foreach (var f in _fontCache.Values) f.Dispose(); _fontCache.Clear(); _measureCache.Clear(); }
+
+        private void QueueThemeRefresh()
+        {
+            if (_themeRefreshQueued) return;
+            _themeRefreshQueued = true;
+            _dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
+            {
+                _themeRefreshQueued = false;
+                if (_disposed || _hWnd == IntPtr.Zero) return;
+                UpdateCachedColors();
+                UpdateLayer();
+            });
+        }
+
         private void SetBitmap(Bitmap bitmap)
         {
             IntPtr windowDC = GetWindowDC(_hWnd); IntPtr memDC = CreateCompatibleDC(windowDC); IntPtr hBitmap = IntPtr.Zero; IntPtr oldBitmap = IntPtr.Zero;
@@ -728,11 +737,40 @@ namespace Kil0bitSystemMonitor
 
         public void Dispose()
         {
-            try { _telemetry.MetricsUpdated -= _onMetricsUpdated; _config.Config.PropertyChanged -= _onConfigPropertyChanged; _zOrderTimer?.Dispose(); _fadeTimer?.Stop(); UnregisterAppBar(); ClearCaches(); _offscreenGraphics?.Dispose(); _offscreenBitmap?.Dispose(); _cachedBgBrush?.Dispose(); _cachedAccentBrush?.Dispose(); _cachedLabelBrush?.Dispose(); _cachedPodBrush?.Dispose(); _cachedHoverPen?.Dispose(); _cachedHoverBrush?.Dispose(); _cachedNetLabelBrush?.Dispose(); _cachedCpuRamLabelBrush?.Dispose(); _cachedGpuLabelBrush?.Dispose(); _cachedDiskLabelBrush?.Dispose(); _cachedNetAccentBrush?.Dispose(); _cachedCpuRamAccentBrush?.Dispose(); _cachedGpuAccentBrush?.Dispose(); _cachedDiskAccentBrush?.Dispose(); if (_hWnd != IntPtr.Zero) DestroyWindow(_hWnd); if (_hIcon != IntPtr.Zero) DestroyIcon(_hIcon); } catch { }
+            if (_disposed) return;
+            _disposed = true;
+            _telemetry.MetricsUpdated -= _onMetricsUpdated;
+            _config.Config.PropertyChanged -= _onConfigPropertyChanged;
+            _zOrderTimer?.Dispose();
+            _hideDebounceTimer?.Stop();
+            _fadeTimer?.Stop();
+            UnregisterAppBar();
+            ClearCaches();
+            _offscreenGraphics?.Dispose();
+            _offscreenBitmap?.Dispose();
+            _cachedBgBrush?.Dispose();
+            _cachedAccentBrush?.Dispose();
+            _cachedLabelBrush?.Dispose();
+            _cachedPodBrush?.Dispose();
+            _cachedHoverPen?.Dispose();
+            _cachedHoverBrush?.Dispose();
+            _cachedNetLabelBrush?.Dispose();
+            _cachedCpuRamLabelBrush?.Dispose();
+            _cachedGpuLabelBrush?.Dispose();
+            _cachedDiskLabelBrush?.Dispose();
+            _cachedNetAccentBrush?.Dispose();
+            _cachedCpuRamAccentBrush?.Dispose();
+            _cachedGpuAccentBrush?.Dispose();
+            _cachedDiskAccentBrush?.Dispose();
+            if (_hWnd != IntPtr.Zero) DestroyWindow(_hWnd);
+            _hWnd = IntPtr.Zero;
+            if (_hIcon != IntPtr.Zero) DestroyIcon(_hIcon);
+            _hIcon = IntPtr.Zero;
         }
 
         private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
         {
+            if (_disposed) return DefWindowProc(hWnd, msg, wParam, lParam);
             if (msg == 0x0084) return (IntPtr)1;
             if (msg == 0x0010) return IntPtr.Zero; // WM_CLOSE — ignore, overlay is not closeable
             if (msg == WM_WINDOWPOSCHANGING && _config.Config.StickToTaskbar)
@@ -741,7 +779,16 @@ namespace Kil0bitSystemMonitor
                 IntPtr taskbar = Win32Helper.FindWindow("Shell_TrayWnd", "");
                 if (taskbar != IntPtr.Zero && Win32Helper.GetWindowRect(taskbar, out Win32Helper.RECT tb)) { int oh = (int)((_config.Config.ShowPods ? 36 : 32) * _dpiScale * (float)_config.Config.ScaleFactor); pos.y = tb.Top + (tb.Bottom - tb.Top - oh) / 2; Marshal.StructureToPtr(pos, lParam, false); }
             }
-            if (msg == WM_WINDOWPOSCHANGED) { if (_appbarRegistered) { APPBARDATA abd = new APPBARDATA { cbSize = Marshal.SizeOf(typeof(APPBARDATA)), hWnd = _hWnd }; SHAppBarMessage(ABM_WINDOWPOSCHANGED, ref abd); } return IntPtr.Zero; }
+            if (msg == WM_WINDOWPOSCHANGED)
+            {
+                const uint noGeometryChange = Win32Helper.SWP_NOMOVE | Win32Helper.SWP_NOSIZE;
+                if (_appbarRegistered && (Marshal.PtrToStructure<WINDOWPOS>(lParam).flags & noGeometryChange) != noGeometryChange)
+                {
+                    APPBARDATA abd = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>(), hWnd = _hWnd };
+                    SHAppBarMessage(ABM_WINDOWPOSCHANGED, ref abd);
+                }
+                return IntPtr.Zero;
+            }
             if (msg == WM_APPBAR_CALLBACK) { if ((uint)wParam.ToInt32() == ABN_FULLSCREENAPP) { _shellFullscreen = _appbarRegistered && (lParam != IntPtr.Zero); _dispatcher.BeginInvoke(UpdateVisibility); } return IntPtr.Zero; }
             if (msg == WM_EXITSIZEMOVE && Win32Helper.GetWindowRect(hWnd, out Win32Helper.RECT moved))
             {
@@ -750,7 +797,17 @@ namespace Kil0bitSystemMonitor
             }
             if (msg == WM_SHOW_SETTINGS) { _dispatcher.BeginInvoke(() => App.OpenSettings(_viewModel, _config)); return IntPtr.Zero; }
             if (msg == WM_DPICHANGED) { _currentDpi = (uint)(wParam.ToInt32() & 0xFFFF); _dpiScale = _currentDpi / 96.0f; ClearCaches(); AlignToTaskbarCenter(); UpdateLayer(); return IntPtr.Zero; }
-            if (msg == WM_DISPLAYCHANGE || msg == WM_SETTINGCHANGE) { AlignToTaskbarCenter(); UpdateLayer(); return IntPtr.Zero; }
+            if (msg == WM_DISPLAYCHANGE || msg == WM_SETTINGCHANGE)
+            {
+                AlignToTaskbarCenter();
+                QueueThemeRefresh();
+                return IntPtr.Zero;
+            }
+            if (msg is WM_DWMCOLORIZATIONCOLORCHANGED or WM_THEMECHANGED or WM_SYSCOLORCHANGE)
+            {
+                QueueThemeRefresh();
+                return DefWindowProc(hWnd, msg, wParam, lParam);
+            }
             if (msg == WM_MOUSEMOVE) { if (!_trackingMouse) { TRACKMOUSEEVENT tme = new TRACKMOUSEEVENT { cbSize = (uint)Marshal.SizeOf(typeof(TRACKMOUSEEVENT)), dwFlags = TME_LEAVE, hwndTrack = hWnd }; TrackMouseEvent(ref tme); _trackingMouse = true; _isHovered = true; UpdateLayer(); } }
             if (msg == WM_MOUSELEAVE) { _trackingMouse = false; _isHovered = false; UpdateLayer(); }
             if (msg == WM_LBUTTONDBLCLK) { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("taskmgr") { UseShellExecute = true }); return IntPtr.Zero; }

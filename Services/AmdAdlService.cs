@@ -1,7 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-namespace Kil0bitSystemMonitor.Services
+namespace MeterBar.Services
 {
     /// <summary>
     /// Reads AMD iGPU temperature via ADL (AMD Display Library).

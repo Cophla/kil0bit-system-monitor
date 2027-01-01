@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
-namespace Kil0bitSystemMonitor.Services
+namespace MeterBar.Services
 {
     internal static class DxgiAdapters
     {

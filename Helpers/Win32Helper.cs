@@ -2,7 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace Kil0bitSystemMonitor.Helpers
+namespace MeterBar.Helpers
 {
     public static class Win32Helper
     {

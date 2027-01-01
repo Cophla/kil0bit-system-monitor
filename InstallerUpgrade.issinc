@@ -1,0 +1,34 @@
+function LegacyInstallAt(Root: Integer; AppId, InstallDirectory: String): Boolean;
+var
+  Path: String;
+begin
+  Result := RegQueryStringValue(Root, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' +
+    AppId + '_is1', 'Inno Setup: App Path', Path) and
+    (CompareText(RemoveBackslashUnlessRoot(Path), InstallDirectory) = 0);
+end;
+
+function RemoveLegacyInstall(Root: Integer; AppId, InstallDirectory: String): String;
+var
+  Key, Uninstaller, FileName: String;
+  ExitCode: Integer;
+begin
+  Result := '';
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + AppId + '_is1';
+  if not RegKeyExists(Root, Key) then Exit;
+
+  Result := 'Uninstall the previous version from Windows Installed apps, keep your saved settings, then run Setup again.';
+  if (Root = HKCU) and IsAdmin then Exit;
+  if not RegQueryStringValue(Root, Key, 'UninstallString', Uninstaller) then Exit;
+  Uninstaller := RemoveQuotes(Uninstaller);
+  FileName := ExtractFileName(Uninstaller);
+  if (Length(FileName) <> 12) or (CompareText(Copy(FileName, 1, 5), 'unins') <> 0) or
+    (CompareText(ExtractFileExt(FileName), '.exe') <> 0) or
+    (StrToIntDef(Copy(FileName, 6, 3), -1) < 0) or
+    (CompareText(Uninstaller, AddBackslash(InstallDirectory) + FileName) <> 0) then Exit;
+  if not FileExists(Uninstaller) then Exit;
+
+  Log('Removing the previous installation before installing MeterBar.');
+  if Exec(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', InstallDirectory,
+    SW_HIDE, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0) and not RegKeyExists(Root, Key) then
+    Result := '';
+end;

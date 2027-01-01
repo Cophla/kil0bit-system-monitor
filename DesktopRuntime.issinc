@@ -1,0 +1,67 @@
+const
+  DesktopRuntimeUrl = 'https://dotnet.microsoft.com/download/dotnet/11.0';
+  DotNetX64Key = 'Software\dotnet\Setup\InstalledVersions\x64';
+  DesktopRuntimeRequired = 'MeterBar needs the Microsoft .NET 11 Desktop Runtime (Windows x64) before it can install.';
+
+function HasNet11Framework(DotNetRoot, Framework, RequiredFile: String): Boolean;
+var
+  FrameworkDirectory, Patch: String;
+  Entry: TFindRec;
+begin
+  Result := False;
+  FrameworkDirectory := AddBackslash(DotNetRoot) + 'shared\' + Framework + '\';
+  if not FindFirst(FrameworkDirectory + '11.0.*', Entry) then Exit;
+  try
+    repeat
+      Patch := Copy(Entry.Name, 6, Length(Entry.Name));
+      if ((Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and
+        (Copy(Entry.Name, 1, 5) = '11.0.') and
+        (StrToIntDef(Patch, -1) >= 0) and
+        FileExists(FrameworkDirectory + Entry.Name + '\' + RequiredFile) then
+      begin
+        Result := True;
+        Exit;
+      end;
+    until not FindNext(Entry);
+  finally
+    FindClose(Entry);
+  end;
+end;
+
+function HasDesktopRuntime: Boolean;
+var
+  DotNetRoot: String;
+begin
+  Result := False;
+  if not RegQueryStringValue(HKLM32, DotNetX64Key, 'InstallLocation', DotNetRoot) and
+    not RegQueryStringValue(HKLM64, DotNetX64Key, 'InstallLocation', DotNetRoot) then Exit;
+  if DotNetRoot = '' then Exit;
+
+  Result := HasNet11Framework(DotNetRoot, 'Microsoft.WindowsDesktop.App', 'PresentationFramework.dll') and
+    HasNet11Framework(DotNetRoot, 'Microsoft.NETCore.App', 'coreclr.dll');
+end;
+
+function InitializeSetup: Boolean;
+var
+  ErrorCode: Integer;
+begin
+  Result := HasDesktopRuntime;
+  if Result then Exit;
+
+  Log(DesktopRuntimeRequired + ' Download: ' + DesktopRuntimeUrl);
+  if WizardSilent then Exit;
+
+  if MsgBox(DesktopRuntimeRequired + #13#10#13#10 +
+    'Open the Microsoft download page now?', mbConfirmation, MB_YESNO) <> IDYES then Exit;
+
+  if not ShellExecAsOriginalUser('open', DesktopRuntimeUrl, '', '', SW_SHOWNORMAL,
+    ewNoWait, ErrorCode) then
+    MsgBox('Open this Microsoft download page in your browser:' + #13#10 +
+      DesktopRuntimeUrl, mbInformation, MB_OK);
+
+  repeat
+    if MsgBox('On the Microsoft page, choose the Windows x64 download under .NET Desktop Runtime 11.0. ' +
+      'Run that installer, then click Retry here.', mbInformation, MB_RETRYCANCEL) <> IDRETRY then Exit;
+    Result := HasDesktopRuntime;
+  until Result;
+end;

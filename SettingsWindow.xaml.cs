@@ -4,13 +4,13 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Linq;
 using System.IO;
-using Kil0bitSystemMonitor.ViewModels;
-using Kil0bitSystemMonitor.Services;
-using Kil0bitSystemMonitor.Helpers;
+using MeterBar.ViewModels;
+using MeterBar.Services;
+using MeterBar.Helpers;
 using ModernWpf.Controls;
 using ComboBox = System.Windows.Controls.ComboBox;
 
-namespace Kil0bitSystemMonitor
+namespace MeterBar
 {
     public class DiskSelectionItem : System.ComponentModel.INotifyPropertyChanged
     {
@@ -38,6 +38,8 @@ namespace Kil0bitSystemMonitor
         private bool _isNavigating = false;
         private bool _loadingAdapterChoices = true;
         private bool _resettingDiskSelections;
+        private bool _startingCpuSensorHelper;
+        private string? _cpuSensorHelperError;
 
         public SettingsWindow(MainViewModel viewModel, ConfigService config)
         {
@@ -49,13 +51,9 @@ namespace Kil0bitSystemMonitor
                 if (!resources.OfType<XamlControlsResources>().Any())
                     resources.Add(new XamlControlsResources());
                 this.InitializeComponent();
-                
-                // Set custom icon
-                string iconPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "icon.ico");
-                if (!System.IO.File.Exists(iconPath)) iconPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "icon.png");
-                Kil0bitSystemMonitor.Helpers.Win32Helper.SetAppIcon(new System.Windows.Interop.WindowInteropHelper(this).Handle, iconPath);
-
                 this.DataContext = _viewModel;
+                UpdateCpuSensorStatus();
+                _viewModel.PropertyChanged += ViewModel_PropertyChanged;
                 
                 // Load heavy hardware lists in background to keep UI snappy
                 LoadHardwareDataAsync();
@@ -194,21 +192,18 @@ namespace Kil0bitSystemMonitor
             combo.SetCurrentValue(ComboBox.SelectedValueProperty, selectedAdapter);
         }
 
-        private void SettingsRoot_Loaded(object sender, RoutedEventArgs e)
+        protected override void OnSourceInitialized(EventArgs e)
         {
-            try 
-            {
-                var hWnd = new WindowInteropHelper(this).Handle;
-                
-                // Set taskbar icon
-                string iconPng = Path.Combine(AppContext.BaseDirectory, "icon.png");
-                Win32Helper.SetAppIcon(hWnd, iconPng);
+            base.OnSourceInitialized(e);
+            if (SystemParameters.HighContrast) return;
 
-                // Force Immersive Dark Mode for the title bar system buttons
-                int darkMode = 1;
-                Win32Helper.DwmSetWindowAttribute(hWnd, Win32Helper.DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, sizeof(int));
-            }
-            catch { }
+            var hWnd = new WindowInteropHelper(this).Handle;
+            int darkMode = 1;
+            int captionColor = 0x00202020;
+            int textColor = 0x00F4F4F4;
+            Win32Helper.DwmSetWindowAttribute(hWnd, Win32Helper.DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, sizeof(int));
+            Win32Helper.DwmSetWindowAttribute(hWnd, Win32Helper.DWMWA_CAPTION_COLOR, ref captionColor, sizeof(int));
+            Win32Helper.DwmSetWindowAttribute(hWnd, Win32Helper.DWMWA_TEXT_COLOR, ref textColor, sizeof(int));
         }
 
 
@@ -336,6 +331,7 @@ namespace Kil0bitSystemMonitor
             c.StickToTaskbar = true;
             c.AlwaysOnTop = true;
             c.UpdateInterval = AppConfig.DefaultUpdateInterval;
+            c.NotifyAboutUpdates = true;
             
             c.ShowCpu = true;
             c.ShowRam = true;
@@ -522,6 +518,66 @@ namespace Kil0bitSystemMonitor
         private void QuitButton_Click(object sender, RoutedEventArgs e)
         {
             App.Quit();
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
+            base.OnClosed(e);
+        }
+
+        private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(MainViewModel.Metrics))
+                UpdateCpuSensorStatus();
+        }
+
+        private void UpdateCpuSensorStatus()
+        {
+            bool isReading = App.CpuSensorHelper.Read() is { Core: not null } or { Package: not null } ||
+                (_config.Config.ShowCpuCoreTemperature &&
+                    (_viewModel.Metrics.CpuCoreTemperature.HasValue || _viewModel.Metrics.CpuPackageTemperature.HasValue));
+            bool isRunning = App.CpuSensorHelper.IsRunning;
+            bool canEnable = !isReading && !isRunning && !_startingCpuSensorHelper;
+            CpuSensorHelperButton.Visibility = canEnable ? Visibility.Visible : Visibility.Collapsed;
+            CpuSensorRequirement.Visibility = canEnable ? Visibility.Visible : Visibility.Collapsed;
+            CpuSensorHelperStatus.Text = isReading ? "✓ CPU temperature access enabled"
+                : _startingCpuSensorHelper ? "Approve the Windows administrator prompt to enable access for this session."
+                : isRunning ? "CPU temperature reader is running. No reading is available yet."
+                : _cpuSensorHelperError ?? "";
+            CpuSensorHelperStatus.Visibility = CpuSensorHelperStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (isReading)
+                CpuSensorHelperStatus.SetResourceReference(TextBlock.ForegroundProperty, "SettingsAccentBrush");
+            else
+                CpuSensorHelperStatus.ClearValue(TextBlock.ForegroundProperty);
+        }
+
+        private async void EnableCpuSensorHelper_Click(object sender, RoutedEventArgs e)
+        {
+            _config.Config.ShowCpuCoreTemperature = true;
+            _startingCpuSensorHelper = true;
+            _cpuSensorHelperError = null;
+            UpdateCpuSensorStatus();
+            try
+            {
+                await App.CpuSensorHelper.StartAsync(new Progress<bool>(_ =>
+                {
+                    _startingCpuSensorHelper = false;
+                    UpdateCpuSensorStatus();
+                }));
+                _cpuSensorHelperError = "The CPU temperature reader stopped. You can enable it again.";
+            }
+            catch (Exception ex)
+            {
+                _cpuSensorHelperError = ex is System.ComponentModel.Win32Exception { NativeErrorCode: 1223 }
+                    ? "Administrator approval was canceled."
+                    : ex.Message;
+            }
+            finally
+            {
+                _startingCpuSensorHelper = false;
+                UpdateCpuSensorStatus();
+            }
         }
     }
 }

@@ -1,9 +1,9 @@
 using System;
 using System.IO;
 using System.Text.Json;
-using Kil0bitSystemMonitor.Models;
+using MeterBar.Models;
 
-namespace Kil0bitSystemMonitor.Services
+namespace MeterBar.Services
 {
     public class ConfigService
     {
@@ -13,11 +13,16 @@ namespace Kil0bitSystemMonitor.Services
         public ConfigService()
         {
             string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            string configDir = Path.Combine(appData, "kil0bit-system-monitor");
+            bool personal = StartupService.IsPersonalInstallation;
+            string configDir = Path.Combine(appData, personal ? "meterbar-personal" : "meterbar");
             Directory.CreateDirectory(configDir);
             _configPath = Path.Combine(configDir, "config.json");
 
-            Config = LoadConfig();
+            string legacyPath = Path.Combine(appData,
+                personal ? "kil0bit-system-monitor-personal" : "kil0bit-system-monitor", "config.json");
+            string settingsPath = !File.Exists(_configPath) && File.Exists(legacyPath) ? legacyPath : _configPath;
+            Config = File.Exists(settingsPath) ? LoadConfig(settingsPath) : CreateFreshConfig(StartupService.HasAdministratorLaunch);
+            if (!File.Exists(_configPath)) SaveConfig();
 
             // Ensure Windows Registry matches the loaded config unconditionally
             StartupService.SetStartup(Config.LaunchOnStartup);
@@ -33,18 +38,22 @@ namespace Kil0bitSystemMonitor.Services
             };
         }
 
-        private AppConfig LoadConfig()
+        internal static AppConfig CreateFreshConfig(bool administratorLaunch) => new()
         {
-            if (File.Exists(_configPath))
+            ShowRamInGb = true,
+            ShowDisk = false,
+            ShowDiskSpeed = false,
+            ShowCpuCoreTemperature = administratorLaunch
+        };
+
+        private static AppConfig LoadConfig(string path)
+        {
+            try
             {
-                try
-                {
-                    string json = File.ReadAllText(_configPath);
-                    return JsonSerializer.Deserialize<AppConfig>(json) ?? new AppConfig();
-                }
-                catch { }
+                string json = File.ReadAllText(path);
+                return JsonSerializer.Deserialize<AppConfig>(json) ?? new AppConfig();
             }
-            return new AppConfig();
+            catch { return new AppConfig(); }
         }
 
         public event Action? SettingsChanged;
